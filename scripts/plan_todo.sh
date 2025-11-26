@@ -7,8 +7,8 @@ source "${SCRIPT_DIR}/common.sh"
 cd "${REPO_ROOT}"
 
 require_env ORIGINAL_NEEDS
-require_env ISSUE_TITLE
-require_env TARGET_PROJECT_PATH
+require_env WORK_ITEM_TITLE
+require_env TARGET_PROJECT_NAME
 
 if ! command -v copilot >/dev/null; then
   echo "[ERROR] copilot CLI not found in PATH" >&2
@@ -20,24 +20,24 @@ echo "[INFO] Generating execution plan with Copilot..."
 # Build comprehensive prompt for Copilot
 PLAN_PROMPT="You are GitHub Copilot CLI acting as a technical delivery lead.
 
-Task: Analyze the following GitLab issue and generate a concrete engineering plan.
+Task: Analyze the following Azure DevOps work item and generate a concrete engineering plan.
 
-Issue Context:
-- Title: ${ISSUE_TITLE}
-- IID: ${TARGET_ISSUE_IID}
-- Project: ${TARGET_PROJECT_PATH}
-- URL: ${ISSUE_URL}
+Work Item Context:
+- Title: ${WORK_ITEM_TITLE}
+- ID: ${TARGET_WORK_ITEM_ID}
+- Project: ${TARGET_PROJECT_NAME}
+- URL: ${WORK_ITEM_URL}
 
-Issue Description:
+Work Item Description:
 ${ORIGINAL_NEEDS}
 
 CRITICAL: You must write your response directly to a file named 'plan.json' in the current directory.
 Use the file writing capability to create this file with valid JSON containing exactly two keys:
-1. \"branch\": A kebab-case branch name (e.g., issue-${TARGET_ISSUE_IID}-add-login-feature)
+1. \"branch\": A kebab-case branch name (e.g., workitem-${TARGET_WORK_ITEM_ID}-add-login-feature)
 2. \"todo_markdown\": A Markdown checklist with actionable tasks using - [ ] format
 
 Requirements for the plan:
-- Break the issue into concrete, testable steps
+- Break the work item into concrete, testable steps
 - Reference specific files/components when applicable
 - Include implementation, testing, and documentation tasks
 - Keep tasks focused and atomic
@@ -45,7 +45,7 @@ Requirements for the plan:
 
 Example JSON structure to write to plan.json:
 {
-  \"branch\": \"issue-${TARGET_ISSUE_IID}-implement-feature\",
+  \"branch\": \"workitem-${TARGET_WORK_ITEM_ID}-implement-feature\",
   \"todo_markdown\": \"- [ ] Create auth module\\n- [ ] Add unit tests\\n- [ ] Update documentation\"
 }
 

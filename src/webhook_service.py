@@ -1,11 +1,12 @@
-"""Lightweight GitLab issue webhook relay.
+"""Lightweight Azure DevOps work item webhook relay.
 
-This Flask-based service listens for issue update events from repository B and
-replays the payload into GitLab's pipeline trigger API so that repository A's
-CI/CD pipeline can react to real-world issue activity.
+This Flask-based service listens for work item update events from repository B and
+replays the payload into Azure DevOps's pipeline API so that repository A's
+CI/CD pipeline can react to real-world work item activity.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -76,7 +77,7 @@ logger = _configure_logging()
 
 
 def _sanitize_headers(headers: Any) -> Dict[str, str]:
-    sensitive = {"authorization", "x-gitlab-token", "private-token"}
+    sensitive = {"authorization", "x-hub-signature", "x-hub-signature-256"}
     sanitized: Dict[str, str] = {}
     for key, value in headers.items():
         sanitized[key] = "***" if key.lower() in sensitive else value
@@ -87,15 +88,24 @@ class Settings:
     """Centralized runtime configuration with basic validation."""
 
     def __init__(self) -> None:
-        self.pipeline_trigger_token = self._require("PIPELINE_TRIGGER_TOKEN")
-        self.pipeline_project_id = self._require("PIPELINE_PROJECT_ID")
+        # Azure DevOps Pipeline settings
+        self.ado_org_url = self._require("ADO_ORG_URL")  # e.g., https://dev.azure.com/myorg
+        self.ado_project = self._require("ADO_PROJECT")  # Project name
+        self.ado_pipeline_id = self._require("ADO_PIPELINE_ID")  # Pipeline ID to trigger
+        self.ado_pat = self._require("ADO_PAT")  # Personal Access Token
         self.pipeline_ref = os.getenv("PIPELINE_REF", "main")
-        self.gitlab_api_base = os.getenv("GITLAB_API_BASE", "https://gitlab.com")
-        self.webhook_secret_token = os.getenv("WEBHOOK_SECRET_TOKEN")
+        
+        # Webhook validation
+        self.webhook_secret = os.getenv("WEBHOOK_SECRET")  # Optional: for Basic Auth or shared secret
+        
+        # Agent settings
         self.default_target_branch = os.getenv("FALLBACK_TARGET_BRANCH", "main")
         self.original_needs_max_chars = int(os.getenv("ORIGINAL_NEEDS_MAX_CHARS", "8192"))
         self.copilot_agent_username = os.getenv("COPILOT_AGENT_USERNAME", "copilot-agent")
         self.copilot_agent_commit_email = os.getenv("COPILOT_AGENT_COMMIT_EMAIL", "copilot@github.com")
+        
+        # Target repository settings (for the app repo)
+        self.target_repo_org_url = os.getenv("TARGET_REPO_ORG_URL", self.ado_org_url)
 
     @staticmethod
     def _require(name: str) -> str:
@@ -108,181 +118,216 @@ class Settings:
 settings = Settings()
 
 
-def _validate_signature() -> bool:
-    """Ensure webhook secret (if configured) matches inbound header.
+def _validate_webhook() -> bool:
+    """Validate Azure DevOps webhook request.
+    
+    Azure DevOps webhooks can use:
+    1. Basic Authentication
+    2. No authentication (not recommended)
     
     Returns:
         True if validation passes, False otherwise.
     """
-    if not settings.webhook_secret_token:
+    if not settings.webhook_secret:
         return True
-
-    header_token = request.headers.get("X-Gitlab-Token")
-    if header_token != settings.webhook_secret_token:
-        logger.warning("Invalid webhook token received")
+    
+    # Check for Basic Auth header
+    auth_header = request.headers.get("Authorization")
+    if auth_header and auth_header.startswith("Basic "):
+        try:
+            # Decode Basic Auth
+            encoded = auth_header[6:]
+            decoded = base64.b64decode(encoded).decode("utf-8")
+            username, password = decoded.split(":", 1)
+            if password == settings.webhook_secret:
+                return True
+        except Exception:
+            pass
+        logger.warning("Invalid Basic Auth credentials")
         return False
-    return True
+    
+    # No authentication provided but secret is configured
+    logger.warning("No authentication provided but WEBHOOK_SECRET is configured")
+    return False
 
 
-def _extract_mr_note_variables(payload: Dict[str, Any]) -> Dict[str, str]:
-    """Extract variables from MR note event for pipeline.
+def _extract_pr_comment_variables(payload: Dict[str, Any]) -> Dict[str, str]:
+    """Extract variables from PR comment event for pipeline.
     
     Raises:
         ValueError: If required fields are missing or copilot-agent not mentioned.
     """
-    note_attrs = payload.get("object_attributes") or {}
-    note_text = note_attrs.get("note", "")
+    resource = payload.get("resource", {})
+    comment = resource.get("comment", {})
+    comment_content = comment.get("content", "")
     
     # Check if copilot agent is mentioned
     agent_mention = f"@{settings.copilot_agent_username}"
-    if agent_mention not in note_text:
-        raise ValueError(f"{agent_mention} not mentioned in note")
+    # Also support Azure DevOps mention format: @<display name>
+    if agent_mention not in comment_content.lower() and settings.copilot_agent_username.lower() not in comment_content.lower():
+        raise ValueError(f"{agent_mention} not mentioned in comment")
     
-    mr = payload.get("merge_request") or {}
-    project = payload.get("project") or {}
-    user = payload.get("user") or {}
+    pull_request = resource.get("pullRequest", {})
+    repository = pull_request.get("repository", {})
     
-    source_branch = mr.get("source_branch", "")
-    target_branch = mr.get("target_branch", "")
-    mr_iid = mr.get("iid", "")
-    mr_id = mr.get("id", "")
+    source_branch = pull_request.get("sourceRefName", "").replace("refs/heads/", "")
+    target_branch = pull_request.get("targetRefName", "").replace("refs/heads/", "")
+    pr_id = pull_request.get("pullRequestId", "")
     
-    target_repo_url = (
-        project.get("http_url")
-        or project.get("git_http_url")
-        or ""
-    )
+    # Get repository URL
+    repo_url = repository.get("remoteUrl", "")
+    project_name = repository.get("project", {}).get("name", "")
+    repo_name = repository.get("name", "")
     
-    target_project_id = project.get("id") or mr.get("target_project_id")
-    target_project_path = project.get("path_with_namespace", "")
+    # Extract instruction from comment (remove agent mention prefix)
+    instruction = comment_content
+    for mention in [f"@{settings.copilot_agent_username}", f"@<{settings.copilot_agent_username}>"]:
+        instruction = instruction.replace(mention, "").strip()
     
-    # Extract instruction from note (remove agent mention prefix)
-    agent_mention = f"@{settings.copilot_agent_username}"
-    instruction = note_text.replace(agent_mention, "").strip()
+    # Get author information
+    author = comment.get("author", {})
+    pr_author = pull_request.get("createdBy", {})
     
     variables = {
-        "TRIGGER_TYPE": "mr_note",
-        "MR_NOTE_INSTRUCTION": instruction,
-        "TARGET_REPO_URL": target_repo_url,
+        "TRIGGER_TYPE": "pr_comment",
+        "PR_COMMENT_INSTRUCTION": instruction,
+        "TARGET_REPO_URL": repo_url,
         "TARGET_BRANCH": target_branch,
         "SOURCE_BRANCH": source_branch,
         "NEW_BRANCH_NAME": source_branch,  # Work on existing source branch
-        "TARGET_PROJECT_ID": str(target_project_id or ""),
-        "TARGET_PROJECT_PATH": target_project_path,
-        "TARGET_MR_IID": str(mr_iid),
-        "TARGET_MR_ID": str(mr_id),
-        "MR_TITLE": mr.get("title", ""),
-        "MR_URL": mr.get("url", ""),
-        "MR_AUTHOR_ID": str(mr.get("author_id", "")),
-        "NOTE_AUTHOR_ID": str(user.get("id", "")),
-        "NOTE_AUTHOR_USERNAME": user.get("username", ""),
+        "TARGET_PROJECT_NAME": project_name,
+        "TARGET_REPO_NAME": repo_name,
+        "TARGET_PR_ID": str(pr_id),
+        "PR_TITLE": pull_request.get("title", ""),
+        "PR_URL": f"{settings.target_repo_org_url}/{project_name}/_git/{repo_name}/pullrequest/{pr_id}",
+        "PR_AUTHOR_ID": str(pr_author.get("id", "")),
+        "PR_AUTHOR_NAME": pr_author.get("displayName", ""),
+        "COMMENT_AUTHOR_ID": str(author.get("id", "")),
+        "COMMENT_AUTHOR_NAME": author.get("displayName", ""),
         "COPILOT_AGENT_USERNAME": settings.copilot_agent_username,
         "COPILOT_AGENT_COMMIT_EMAIL": settings.copilot_agent_commit_email,
     }
     
-    missing = [k for k in ("TARGET_REPO_URL", "TARGET_PROJECT_ID", "SOURCE_BRANCH", "TARGET_MR_IID") if not variables.get(k)]
+    missing = [k for k in ("TARGET_REPO_URL", "SOURCE_BRANCH", "TARGET_PR_ID") if not variables.get(k)]
     if missing:
-        raise ValueError(f"Missing required MR/project fields: {', '.join(missing)}")
+        raise ValueError(f"Missing required PR/project fields: {', '.join(missing)}")
     
     logger.debug(
-        "Extracted MR note vars project_id=%s source_branch=%s target_branch=%s mr_iid=%s",
-        variables["TARGET_PROJECT_ID"],
+        "Extracted PR comment vars project=%s source_branch=%s target_branch=%s pr_id=%s",
+        variables["TARGET_PROJECT_NAME"],
         variables["SOURCE_BRANCH"],
         variables["TARGET_BRANCH"],
-        variables["TARGET_MR_IID"],
+        variables["TARGET_PR_ID"],
     )
     
     return variables
 
 
-def _extract_variables(payload: Dict[str, Any]) -> Dict[str, str]:
-    """Project the GitLab issue payload into pipeline variables.
+def _extract_work_item_variables(payload: Dict[str, Any]) -> Dict[str, str]:
+    """Extract pipeline variables from Azure DevOps work item event.
     
     Raises:
         ValueError: If action is not allowed or required fields are missing.
     """
-    issue = payload.get("object_attributes") or {}
-    project = payload.get("project") or {}
-    repository = payload.get("repository") or {}
-
-    action = (issue.get("action") or "").lower()
-    allowed_actions = {"open", "reopen", "update", "edited"}
-    if action not in allowed_actions:
-        logger.debug("Ignoring action '%s' (allowed=%s)", action, allowed_actions)
-        raise ValueError(f"Ignoring unsupported issue action '{action}'")
-
-    # Check if Copilot is assigned in the changes
-    changes = payload.get("changes") or {}
-    assignees_change = changes.get("assignees") or {}
-    current_assignees = assignees_change.get("current") or []
+    resource = payload.get("resource", {})
+    event_type = payload.get("eventType", "")
     
+    # Get work item fields
+    fields = resource.get("fields", {})
+    revision = resource.get("revision", {})
+    revision_fields = revision.get("fields", {}) if revision else fields
+    
+    # Determine the work item data source
+    work_item_fields = revision_fields if revision_fields else fields
+    
+    # Check event type
+    if "workitem.updated" not in event_type and "workitem.created" not in event_type:
+        raise ValueError(f"Unsupported event type: {event_type}")
+    
+    # Check if Copilot is assigned
+    assigned_to = work_item_fields.get("System.AssignedTo", "")
+    # Azure DevOps AssignedTo can be display name, email, or unique name
+    assigned_to_str = str(assigned_to) if assigned_to else ""
+    
+    # Support multiple formats of the copilot agent identifier
     is_copilot_assigned = False
-    if current_assignees and len(current_assignees) > 0:
-        first_assignee_name = current_assignees[0].get("username", "")
-        if first_assignee_name == settings.copilot_agent_username:
-            is_copilot_assigned = True
-            logger.info("%s assigned detected, will trigger pipeline", settings.copilot_agent_username)
-        else:
-            logger.debug("First assignee is '%s', not '%s'", first_assignee_name, settings.copilot_agent_username)
+    if settings.copilot_agent_username.lower() in assigned_to_str.lower():
+        is_copilot_assigned = True
+        logger.info("%s assigned detected, will trigger pipeline", settings.copilot_agent_username)
     
     if not is_copilot_assigned:
-        logger.info("%s not assigned in changes, skipping pipeline trigger", settings.copilot_agent_username)
+        logger.info("%s not assigned, skipping pipeline trigger", settings.copilot_agent_username)
         raise ValueError(f"{settings.copilot_agent_username} not assigned, ignoring event")
-
-    original_needs = issue.get("description") or ""
+    
+    # Extract work item details
+    work_item_id = resource.get("id", "") or resource.get("workItemId", "")
+    work_item_url = resource.get("url", "") or resource.get("_links", {}).get("html", {}).get("href", "")
+    
+    # Try to get web URL
+    if "_links" in resource:
+        work_item_url = resource["_links"].get("html", {}).get("href", work_item_url)
+    
+    original_needs = work_item_fields.get("System.Description", "")
     if len(original_needs) > settings.original_needs_max_chars:
         suffix = "\n\n<!-- truncated -->"
         original_needs = original_needs[: settings.original_needs_max_chars - len(suffix)] + suffix
         logger.debug("Original needs truncated to %s chars", len(original_needs))
-
-    target_branch = (
-        project.get("default_branch")
-        or repository.get("default_branch")
-        or settings.default_target_branch
-    )
-
-    target_repo_url = (
-        project.get("http_url")
-        or project.get("git_http_url")
-        or repository.get("url")
-        or repository.get("homepage")
-        or ""
-    )
-
-    target_project_id = project.get("id") or issue.get("project_id")
-    target_project_path = project.get("path_with_namespace") or repository.get("name")
-
+    
+    # Get project and repository info from resource URL or payload
+    resource_url = resource.get("url", "")
+    project_name = ""
+    
+    # Try to extract project from the resource URL
+    # Format: https://dev.azure.com/{org}/{project}/_apis/wit/workItems/{id}
+    if resource_url:
+        parts = resource_url.split("/")
+        for i, part in enumerate(parts):
+            if part == "_apis" and i > 0:
+                project_name = parts[i - 1]
+                break
+    
+    # If not found in URL, try resourceContainers
+    if not project_name:
+        resource_containers = payload.get("resourceContainers", {})
+        project_container = resource_containers.get("project", {})
+        project_name = project_container.get("name", "") or project_container.get("id", "")
+    
+    # Get target branch from work item fields or use default
+    target_branch = work_item_fields.get("Custom.TargetBranch", "") or settings.default_target_branch
+    
+    # Get repository URL - this might need to be configured or extracted from related work items
+    # For now, we'll construct it from the organization URL and project
+    target_repo_url = os.getenv("TARGET_REPO_URL", "")
+    target_repo_name = os.getenv("TARGET_REPO_NAME", "")
+    
     variables = {
-        "TRIGGER_TYPE": "issue_assignee",
+        "TRIGGER_TYPE": "work_item_assigned",
         "ORIGINAL_NEEDS": original_needs,
         "TARGET_REPO_URL": target_repo_url,
         "TARGET_BRANCH": target_branch,
-        "TARGET_PROJECT_ID": str(target_project_id or ""),
-        "TARGET_PROJECT_PATH": target_project_path or "",
-        "TARGET_ISSUE_IID": str(issue.get("iid", "")),
-        "TARGET_ISSUE_ID": str(issue.get("id", "")),
-        "ISSUE_AUTHOR_ID": str(issue.get("author_id", "")),
-        "ISSUE_TITLE": issue.get("title", ""),
-        "ISSUE_URL": issue.get("url", ""),
-        "ISSUE_ACTION": issue.get("action", ""),
-        "ISSUE_STATE": issue.get("state", ""),
-        "ISSUE_UPDATED_AT": issue.get("updated_at", ""),
+        "TARGET_PROJECT_NAME": project_name,
+        "TARGET_REPO_NAME": target_repo_name,
+        "TARGET_WORK_ITEM_ID": str(work_item_id),
+        "WORK_ITEM_TITLE": work_item_fields.get("System.Title", ""),
+        "WORK_ITEM_URL": work_item_url,
+        "WORK_ITEM_TYPE": work_item_fields.get("System.WorkItemType", ""),
+        "WORK_ITEM_STATE": work_item_fields.get("System.State", ""),
         "COPILOT_AGENT_USERNAME": settings.copilot_agent_username,
         "COPILOT_AGENT_COMMIT_EMAIL": settings.copilot_agent_commit_email,
     }
-
-    missing = [k for k in ("TARGET_REPO_URL", "TARGET_PROJECT_ID", "TARGET_ISSUE_IID") if not variables.get(k)]
+    
+    missing = [k for k in ("TARGET_REPO_URL", "TARGET_WORK_ITEM_ID") if not variables.get(k)]
     if missing:
-        raise ValueError(f"Missing required issue/project fields: {', '.join(missing)}")
-
+        raise ValueError(f"Missing required work item/project fields: {', '.join(missing)}. Please configure TARGET_REPO_URL environment variable.")
+    
     logger.debug(
-        "Extracted vars action=%s project_id=%s branch=%s repo=%s",
-        action,
-        variables["TARGET_PROJECT_ID"],
+        "Extracted vars work_item_id=%s project=%s branch=%s repo=%s",
+        variables["TARGET_WORK_ITEM_ID"],
+        variables["TARGET_PROJECT_NAME"],
         variables["TARGET_BRANCH"],
         variables["TARGET_REPO_URL"],
     )
-
+    
     return variables
 
 
@@ -293,98 +338,120 @@ def _persist_payload(payload: Dict[str, Any]) -> Path:
 
     timestamp = datetime.utcnow().strftime("%Y%m%dT%H%M%S%fZ")
     digest = hashlib.sha1(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:10]
-    hook_path = hooks_dir / f"issue-{timestamp}-{digest}.json"
+    hook_path = hooks_dir / f"workitem-{timestamp}-{digest}.json"
     hook_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return hook_path
 
 
-@app.post("/webhook")
-def issue_webhook() -> Any:
-    """Handle GitLab issue update events and MR note events, triggering the CI pipeline."""
-    # Validate webhook signature
-    if not _validate_signature():
-        return jsonify({"status": "ignored", "reason": "Invalid webhook token"}), 401
-
-    event_name = request.headers.get("X-Gitlab-Event")
-    logger.debug("Incoming headers: %s", _sanitize_headers(request.headers))
-    if event_name not in  ["Issue Hook", "Note Hook"]:
-        logger.debug("Ignoring event: %s", event_name)
-        return jsonify({"status": "ignored", "reason": "Unsupported event type"}), 202
-
-    payload = request.get_json(silent=True)
-    if not payload:
-        logger.warning("Received request without JSON payload")
-        return jsonify({"status": "error", "reason": "Expected JSON payload"}), 400
-
-    saved_path = _persist_payload(payload)
-    logger.info("Persisted webhook payload to %s", saved_path)
-
-    # Determine if this is a MR note or issue event
-    try:
-        if event_name == "Note Hook":
-            noteable_type = payload.get("object_attributes", {}).get("noteable_type")
-            if noteable_type == "MergeRequest":
-                logger.info("Processing MR note event")
-                vars_for_pipeline = _extract_mr_note_variables(payload)
-            else:
-                logger.debug("Ignoring note on %s", noteable_type)
-                return jsonify({"status": "ignored", "reason": f"Note on {noteable_type} not supported"}), 202
-        else:
-            logger.info("Processing issue event")
-            vars_for_pipeline = _extract_variables(payload)
-    except ValueError as exc:
-        logger.info("Skipping event: %s", exc)
-        return jsonify({"status": "ignored", "reason": str(exc)}), 202
+def _trigger_ado_pipeline(variables: Dict[str, str]) -> Dict[str, Any]:
+    """Trigger Azure DevOps pipeline with the given variables.
     
-    pipeline_project_id = settings.pipeline_project_id
-
-    trigger_url = f"{settings.gitlab_api_base}/api/v4/projects/{pipeline_project_id}/trigger/pipeline"
-    data = {
-        "token": settings.pipeline_trigger_token,
-        "ref": settings.pipeline_ref,
+    Returns:
+        Response data from the pipeline trigger API.
+    
+    Raises:
+        requests.RequestException: If the API call fails.
+    """
+    # Build pipeline trigger URL
+    # POST https://dev.azure.com/{organization}/{project}/_apis/pipelines/{pipelineId}/runs?api-version=7.1
+    trigger_url = f"{settings.ado_org_url}/{settings.ado_project}/_apis/pipelines/{settings.ado_pipeline_id}/runs?api-version=7.1"
+    
+    # Build request body with template parameters
+    body = {
+        "resources": {
+            "repositories": {
+                "self": {
+                    "refName": f"refs/heads/{settings.pipeline_ref}"
+                }
+            }
+        },
+        "templateParameters": variables
     }
-    for key, value in vars_for_pipeline.items():
-        data[f"variables[{key}]"] = value
-
+    
+    # Create Basic Auth header
+    auth_string = f":{settings.ado_pat}"
+    auth_bytes = base64.b64encode(auth_string.encode()).decode()
+    
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Basic {auth_bytes}"
+    }
+    
     logger.debug(
         "Trigger URL=%s ref=%s variable_keys=%s",
         trigger_url,
         settings.pipeline_ref,
-        sorted(vars_for_pipeline.keys()),
+        sorted(variables.keys()),
     )
+    
+    response = requests.post(trigger_url, json=body, headers=headers, timeout=30)
+    response.raise_for_status()
+    
+    return response.json()
 
-    logger.info(
-        "Triggering pipeline %s (ref=%s) for issue #%s",
-        pipeline_project_id,
-        settings.pipeline_ref,
-        vars_for_pipeline.get("TARGET_ISSUE_IID"),
-    )
 
-    # return jsonify({})
-
+@app.post("/webhook")
+def work_item_webhook() -> Any:
+    """Handle Azure DevOps work item update events and PR comment events, triggering the CI pipeline."""
+    # Validate webhook
+    if not _validate_webhook():
+        return jsonify({"status": "ignored", "reason": "Invalid webhook authentication"}), 401
+    
+    logger.debug("Incoming headers: %s", _sanitize_headers(request.headers))
+    
+    payload = request.get_json(silent=True)
+    if not payload:
+        logger.warning("Received request without JSON payload")
+        return jsonify({"status": "error", "reason": "Expected JSON payload"}), 400
+    
+    saved_path = _persist_payload(payload)
+    logger.info("Persisted webhook payload to %s", saved_path)
+    
+    # Determine event type from payload
+    event_type = payload.get("eventType", "")
+    
     try:
-        response = requests.post(trigger_url, data=data, timeout=15)
-    except requests.RequestException as exc:  # pragma: no cover - network failure
+        if "pullrequest.comment" in event_type.lower() or "git.pullrequest.comment" in event_type.lower():
+            logger.info("Processing PR comment event")
+            vars_for_pipeline = _extract_pr_comment_variables(payload)
+        elif "workitem" in event_type.lower():
+            logger.info("Processing work item event: %s", event_type)
+            vars_for_pipeline = _extract_work_item_variables(payload)
+        else:
+            logger.debug("Ignoring event type: %s", event_type)
+            return jsonify({"status": "ignored", "reason": f"Unsupported event type: {event_type}"}), 202
+    except ValueError as exc:
+        logger.info("Skipping event: %s", exc)
+        return jsonify({"status": "ignored", "reason": str(exc)}), 202
+    
+    logger.info(
+        "Triggering pipeline %s (ref=%s) for work item #%s",
+        settings.ado_pipeline_id,
+        settings.pipeline_ref,
+        vars_for_pipeline.get("TARGET_WORK_ITEM_ID") or vars_for_pipeline.get("TARGET_PR_ID"),
+    )
+    
+    try:
+        body = _trigger_ado_pipeline(vars_for_pipeline)
+    except requests.RequestException as exc:
         logger.exception("Pipeline trigger HTTP request failed")
         return jsonify({
             "status": "error",
             "reason": f"Pipeline trigger request failed: {exc}"
         }), 502
-
-    if response.status_code >= 300:
-        logger.error("Pipeline trigger failed: %s", response.text)
-        return jsonify({
-            "status": "error",
-            "reason": response.text or "Failed to trigger pipeline"
-        }), response.status_code
-
-    body = response.json()
+    
     return jsonify({
         "status": "queued",
-        "pipeline_id": body.get("id"),
-        "web_url": body.get("web_url"),
-        "ref": body.get("ref"),
+        "pipeline_run_id": body.get("id"),
+        "web_url": body.get("_links", {}).get("web", {}).get("href"),
+        "state": body.get("state"),
     })
+
+
+@app.get("/health")
+def health_check() -> Any:
+    """Health check endpoint."""
+    return jsonify({"status": "healthy", "timestamp": datetime.utcnow().isoformat()})
 
 
 def main() -> None:

@@ -7,7 +7,7 @@ source "${SCRIPT_DIR}/common.sh"
 
 cd "${REPO_ROOT}"
 
-require_env GITLAB_TOKEN
+require_env ADO_PAT
 require_env TARGET_REPO_URL
 require_env TARGET_BRANCH
 require_env NEW_BRANCH_NAME
@@ -23,10 +23,11 @@ python3 <<'PY' > authed_repo_url.txt
 import os
 from urllib.parse import quote, urlparse, urlunparse
 
-token = os.environ["GITLAB_TOKEN"]
+token = os.environ["ADO_PAT"]
 repo = os.environ["TARGET_REPO_URL"]
 parsed = urlparse(repo)
-netloc = f"oauth2:{quote(token, safe='')}@{parsed.netloc}"
+# Azure DevOps uses PAT as password with empty username or any username
+netloc = f"pat:{quote(token, safe='')}@{parsed.netloc}"
 authed = urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
 print(authed)
 PY
@@ -44,7 +45,7 @@ cd repo-b
 
 # echo "[DEBUG] Contents of repo-b directory:"
 # ls -ltr
-# cat .gitlab-ci.yml
+# cat azure-pipelines.yml
 
 echo "[INFO] Setting up branch ${NEW_BRANCH_NAME}..."
 git fetch origin "${NEW_BRANCH_NAME}" >/dev/null 2>&1 || true

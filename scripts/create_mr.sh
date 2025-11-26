@@ -7,71 +7,104 @@ source "${SCRIPT_DIR}/common.sh"
 
 cd "${REPO_ROOT}"
 
-require_env GITLAB_TOKEN
-require_env TARGET_PROJECT_ID
+require_env ADO_PAT
+require_env TARGET_PROJECT_NAME
+require_env TARGET_REPO_NAME
 require_env TARGET_BRANCH
 require_env NEW_BRANCH_NAME
 
-echo "[INFO] Creating merge request for branch ${NEW_BRANCH_NAME}..."
+echo "[INFO] Creating pull request for branch ${NEW_BRANCH_NAME}..."
 
-API="${UPSTREAM_GITLAB_BASE_URL}/api/v4/projects/${TARGET_PROJECT_ID}"
+# Azure DevOps API base
+API_BASE="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_apis/git/repositories/${TARGET_REPO_NAME}"
 
 echo "[INFO] Ensuring branch ${NEW_BRANCH_NAME} exists..."
-if curl --silent --show-error --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
-  --data "branch=${NEW_BRANCH_NAME}" \
-  --data "ref=${TARGET_BRANCH}" \
-  --request POST "${API}/repository/branches" > /dev/null 2>&1; then
-  echo "[INFO] Branch created"
+
+# Get the commit ID of the target branch to create the new branch from
+TARGET_REF_URL="${API_BASE}/refs?filter=heads/${TARGET_BRANCH}&api-version=7.1"
+TARGET_REF_RESPONSE=$(ado_api_call "GET" "${TARGET_REF_URL}" || echo "{}")
+TARGET_COMMIT_ID=$(echo "$TARGET_REF_RESPONSE" | jq -r '.value[0].objectId // empty')
+
+if [ -z "$TARGET_COMMIT_ID" ]; then
+  echo "[WARN] Could not get target branch commit ID, branch may already exist"
 else
-  echo "[INFO] Branch may already exist"
+  # Create new branch
+  CREATE_REF_URL="${API_BASE}/refs?api-version=7.1"
+  CREATE_REF_PAYLOAD=$(jq -n \
+    --arg name "refs/heads/${NEW_BRANCH_NAME}" \
+    --arg newObjectId "$TARGET_COMMIT_ID" \
+    --arg oldObjectId "0000000000000000000000000000000000000000" \
+    '[{"name": $name, "newObjectId": $newObjectId, "oldObjectId": $oldObjectId}]')
+  
+  if ado_api_call "POST" "${CREATE_REF_URL}" "${CREATE_REF_PAYLOAD}" > /dev/null 2>&1; then
+    echo "[INFO] Branch created"
+  else
+    echo "[INFO] Branch may already exist"
+  fi
 fi
 
 TODO_BODY="$(cat todo.md)"
 
-# Build MR description with pipeline link
-MR_DESC="## TODO
+# Build PR description with pipeline link
+PR_DESC="## TODO
 ${TODO_BODY}
 
 ---
-- Original issue: ${ISSUE_URL:-unknown}"
+- Original work item: ${WORK_ITEM_URL:-unknown}"
 
-if [ -n "${CI_PIPELINE_URL:-}" ]; then
-  MR_DESC="${MR_DESC}
-- [🔗 Copilot Coding Session](${CI_PIPELINE_URL})"
+if [ -n "${BUILD_BUILDURI:-}" ]; then
+  PR_DESC="${PR_DESC}
+- [🔗 Copilot Coding Session](${BUILD_BUILDURI})"
+elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
+  PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
+  PR_DESC="${PR_DESC}
+- [🔗 Copilot Coding Session](${PIPELINE_URL})"
 fi
 
-cat <<EOF > mr_description.txt
-${MR_DESC}
-EOF
+PR_TITLE="Copilot Generated PR for work item #${TARGET_WORK_ITEM_ID:-unknown}"
 
-MR_TITLE="Copilot Generated MR for issue #${TARGET_ISSUE_IID:-unknown}"
+echo "[INFO] Creating pull request: ${PR_TITLE}..."
 
-echo "[INFO] Creating merge request: ${MR_TITLE}..."
-if ! curl --silent --show-error --fail \
-  --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
-  --data-urlencode "source_branch=${NEW_BRANCH_NAME}" \
-  --data-urlencode "target_branch=${TARGET_BRANCH}" \
-  --data-urlencode "title=${MR_TITLE}" \
-  --data-urlencode description@mr_description.txt \
-  "${API}/merge_requests" > mr.json; then
-  echo "[ERROR] Failed to create merge request" >&2
+# Create Pull Request
+CREATE_PR_URL="${API_BASE}/pullrequests?api-version=7.1"
+CREATE_PR_PAYLOAD=$(jq -n \
+  --arg sourceRefName "refs/heads/${NEW_BRANCH_NAME}" \
+  --arg targetRefName "refs/heads/${TARGET_BRANCH}" \
+  --arg title "$PR_TITLE" \
+  --arg description "$PR_DESC" \
+  '{
+    "sourceRefName": $sourceRefName,
+    "targetRefName": $targetRefName,
+    "title": $title,
+    "description": $description
+  }')
+
+if ! ado_api_call "POST" "${CREATE_PR_URL}" "${CREATE_PR_PAYLOAD}" > pr.json; then
+  echo "[ERROR] Failed to create pull request" >&2
   exit 1
 fi
 
-echo "[INFO] Parsing merge request response..."
+echo "[INFO] Parsing pull request response..."
 python3 <<'PY'
 import json
+import os
 from pathlib import Path
 
-data = json.loads(Path("mr.json").read_text(encoding="utf-8"))
-iid = data.get("iid")
-url = data.get("web_url", "")
-if not iid:
-    raise SystemExit("Merge request creation failed")
-Path("mr.env").write_text(f"NEW_MR_IID={iid}\nNEW_MR_URL={url}\n", encoding="utf-8")
+data = json.loads(Path("pr.json").read_text(encoding="utf-8"))
+pr_id = data.get("pullRequestId")
+repo = data.get("repository", {})
+project = repo.get("project", {}).get("name", os.environ.get("TARGET_PROJECT_NAME", ""))
+repo_name = repo.get("name", os.environ.get("TARGET_REPO_NAME", ""))
+org_url = os.environ.get("ADO_ORG_URL", "https://dev.azure.com")
+
+if not pr_id:
+    raise SystemExit("Pull request creation failed")
+
+pr_url = f"{org_url}/{project}/_git/{repo_name}/pullrequest/{pr_id}"
+Path("pr.env").write_text(f"NEW_PR_ID={pr_id}\nNEW_PR_URL={pr_url}\n", encoding="utf-8")
 PY
 
-echo "[INFO] Merge request created successfully"
-echo "  MR IID: $(grep NEW_MR_IID= mr.env | cut -d= -f2)"
-echo "  MR URL: $(grep NEW_MR_URL= mr.env | cut -d= -f2)"
+echo "[INFO] Pull request created successfully"
+echo "  PR ID: $(grep NEW_PR_ID= pr.env | cut -d= -f2)"
+echo "  PR URL: $(grep NEW_PR_URL= pr.env | cut -d= -f2)"
 

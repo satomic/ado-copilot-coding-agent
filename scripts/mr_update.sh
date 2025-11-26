@@ -7,41 +7,35 @@ source "${SCRIPT_DIR}/common.sh"
 
 cd "${REPO_ROOT}"
 
-require_env GITLAB_TOKEN
+require_env ADO_PAT
 require_env TARGET_REPO_URL
 require_env TARGET_BRANCH
 require_env SOURCE_BRANCH
 require_env NEW_BRANCH_NAME
-require_env TARGET_MR_IID
-require_env MR_NOTE_INSTRUCTION
+require_env TARGET_PR_ID
+require_env PR_COMMENT_INSTRUCTION
 
 if ! command -v copilot >/dev/null; then
   echo "[ERROR] copilot CLI not found in PATH" >&2
   exit 1
 fi
 
-echo "[INFO] Processing MR note request..."
-echo "[INFO] Instruction: ${MR_NOTE_INSTRUCTION}"
+echo "[INFO] Processing PR comment request..."
+echo "[INFO] Instruction: ${PR_COMMENT_INSTRUCTION}"
 
-# Post acknowledgment comment to MR
-echo "[INFO] Posting acknowledgment to MR ${TARGET_MR_IID}..."
+# Post acknowledgment comment to PR
+echo "[INFO] Posting acknowledgment to PR ${TARGET_PR_ID}..."
 
 NOTE_BODY="👀 Got it! Copilot Coding task 🚀 started at $(date -Iseconds)."
 
-if [ -n "${CI_PIPELINE_URL:-}" ]; then
-  NOTE_BODY="${NOTE_BODY}
-
----
-- [🔗 Copilot Coding Session](${CI_PIPELINE_URL})"
+if [ -n "${BUILD_BUILDURI:-}" ]; then
+  NOTE_BODY="${NOTE_BODY}<br/><br/>---<br/><a href=\"${BUILD_BUILDURI}\">🔗 Copilot Coding Session</a>"
+elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
+  PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
+  NOTE_BODY="${NOTE_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
 fi
 
-API="${UPSTREAM_GITLAB_BASE_URL}/api/v4/projects/${TARGET_PROJECT_ID}"
-
-if ! curl --fail --silent --show-error \
-  --request POST \
-  --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
-  --data-urlencode "body=${NOTE_BODY}" \
-  "${API}/merge_requests/${TARGET_MR_IID}/notes" > /dev/null; then
+if ! post_pr_comment "${TARGET_PR_ID}" "${NOTE_BODY}" > /dev/null 2>&1; then
   echo "[WARN] Failed to post acknowledgment comment" >&2
 fi
 
@@ -51,10 +45,11 @@ python3 <<'PY' > authed_repo_url.txt
 import os
 from urllib.parse import quote, urlparse, urlunparse
 
-token = os.environ["GITLAB_TOKEN"]
+token = os.environ["ADO_PAT"]
 repo = os.environ["TARGET_REPO_URL"]
 parsed = urlparse(repo)
-netloc = f"oauth2:{quote(token, safe='')}@{parsed.netloc}"
+# Azure DevOps uses PAT as password with empty username or any username
+netloc = f"pat:{quote(token, safe='')}@{parsed.netloc}"
 authed = urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
 print(authed)
 PY
@@ -94,7 +89,7 @@ Repository Context:
 - Sample files: ${REPO_FILES}
 
 User Request:
-${MR_NOTE_INSTRUCTION}
+${PR_COMMENT_INSTRUCTION}
 
 Your job:
 1. Analyze the repository structure
@@ -107,7 +102,7 @@ Requirements:
 - Follow existing code style and patterns
 - Include necessary imports and dependencies
 - Add inline comments for complex logic
-- Check if there is an appropriate .gitignore file; if not, create one based on the current technology stack. If it already exists, update it to match the technology stack and ensure it includes these automation files: patch_raw.txt, todo.md, plan.json, commit_msg.txt, mr_summary.txt
+- Check if there is an appropriate .gitignore file; if not, create one based on the current technology stack. If it already exists, update it to match the technology stack and ensure it includes these automation files: patch_raw.txt, todo.md, plan.json, commit_msg.txt, pr_summary.txt
 
 Output format:
 \`\`\`diff
@@ -164,7 +159,7 @@ echo "[DEBUG] Listing untracked files..."
 git ls-files --others --exclude-standard || true
 
 # Exclude intermediate files from being tracked
-UNTRACKED_FILES=$(git ls-files --others --exclude-standard | grep -v -E '(patch_raw\.txt|copilot\.patch|todo\.md|todo_completed\.md|plan\.json|commit_msg\.txt|commit_msg_raw\.txt|mr_summary\.txt|__pycache__|\.pyc$)' || true)
+UNTRACKED_FILES=$(git ls-files --others --exclude-standard | grep -v -E '(patch_raw\.txt|copilot\.patch|todo\.md|todo_completed\.md|plan\.json|commit_msg\.txt|commit_msg_raw\.txt|pr_summary\.txt|__pycache__|\.pyc$)' || true)
 
 echo "[DEBUG] Untracked files to be added: ${UNTRACKED_FILES:-<none>}"
 
@@ -221,7 +216,7 @@ Generate the commit message now."
   fi
   
   if [ -z "$COMMIT_MSG" ]; then
-    COMMIT_MSG="feat: apply updates from MR note"
+    COMMIT_MSG="feat: apply updates from PR comment"
     echo "[WARN] Failed to generate commit message, using default"
   else
     echo "[INFO] Generated commit message: $COMMIT_MSG"
@@ -278,42 +273,33 @@ Requirements:
 - List key changes as bullet points
 - Be clear and professional
 - Output ONLY the summary, no extra context
-- Write the summary to a file named 'mr_summary.txt'
+- Write the summary to a file named 'pr_summary.txt'
 
 Generate the summary now."
 
   timeout 60 copilot -p "$SUMMARY_PROMPT" --allow-all-tools 2>&1 || true
   
   # Read the summary
-  if [ -f mr_summary.txt ]; then
-    CHANGE_SUMMARY=$(cat mr_summary.txt)
+  if [ -f pr_summary.txt ]; then
+    CHANGE_SUMMARY=$(cat pr_summary.txt)
   else
-    CHANGE_SUMMARY="Applied requested changes: ${MR_NOTE_INSTRUCTION}"
+    CHANGE_SUMMARY="Applied requested changes: ${PR_COMMENT_INSTRUCTION}"
   fi
   
-  # Post completion comment to MR with summary
-  echo "[INFO] Posting completion comment to MR ${TARGET_MR_IID}..."
+  # Post completion comment to PR with summary
+  echo "[INFO] Posting completion comment to PR ${TARGET_PR_ID}..."
   
-  COMPLETION_BODY="🤖 Copilot Coding completed! ✅
+  COMPLETION_BODY="🤖 Copilot Coding completed! ✅<br/><br/><strong>Changes Applied:</strong><br/>${CHANGE_SUMMARY}<br/><br/><strong>Commit:</strong> <code>${COMMIT_MSG}</code>"
 
-**Changes Applied:**
-${CHANGE_SUMMARY}
-
-**Commit:** \`${COMMIT_MSG}\`"
-
-  if [ -n "${CI_PIPELINE_URL:-}" ]; then
-    COMPLETION_BODY="${COMPLETION_BODY}
-
----
-- [🔗 Copilot Coding Session](${CI_PIPELINE_URL})"
+  if [ -n "${BUILD_BUILDURI:-}" ]; then
+    COMPLETION_BODY="${COMPLETION_BODY}<br/><br/>---<br/><a href=\"${BUILD_BUILDURI}\">🔗 Copilot Coding Session</a>"
+  elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
+    PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
+    COMPLETION_BODY="${COMPLETION_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
   fi
   
-  if ! curl --silent --show-error --fail \
-    --request POST \
-    --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
-    --data-urlencode "body=${COMPLETION_BODY}" \
-    "${API}/merge_requests/${TARGET_MR_IID}/notes" > /dev/null; then
-    echo "[WARN] Failed to post MR comment" >&2
+  if ! post_pr_comment "${TARGET_PR_ID}" "${COMPLETION_BODY}" > /dev/null 2>&1; then
+    echo "[WARN] Failed to post PR comment" >&2
   fi
 else
   echo "[WARN] No changes were generated by Copilot"
@@ -321,25 +307,19 @@ else
   git status
   
   # Post comment about no changes
-  echo "[INFO] Posting no-changes comment to MR ${TARGET_MR_IID}..."
+  echo "[INFO] Posting no-changes comment to PR ${TARGET_PR_ID}..."
   
-  NO_CHANGE_BODY="🤖 Copilot analyzed your request but determined no changes are needed.
+  NO_CHANGE_BODY="🤖 Copilot analyzed your request but determined no changes are needed.<br/><br/><strong>Request:</strong> ${PR_COMMENT_INSTRUCTION}"
 
-**Request:** ${MR_NOTE_INSTRUCTION}"
-
-  if [ -n "${CI_PIPELINE_URL:-}" ]; then
-    NO_CHANGE_BODY="${NO_CHANGE_BODY}
-
----
-- [🔗 Copilot Coding Session](${CI_PIPELINE_URL})"
+  if [ -n "${BUILD_BUILDURI:-}" ]; then
+    NO_CHANGE_BODY="${NO_CHANGE_BODY}<br/><br/>---<br/><a href=\"${BUILD_BUILDURI}\">🔗 Copilot Coding Session</a>"
+  elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
+    PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
+    NO_CHANGE_BODY="${NO_CHANGE_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
   fi
   
-  if ! curl --silent --show-error --fail \
-    --request POST \
-    --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
-    --data-urlencode "body=${NO_CHANGE_BODY}" \
-    "${API}/merge_requests/${TARGET_MR_IID}/notes" > /dev/null; then
-    echo "[WARN] Failed to post MR comment" >&2
+  if ! post_pr_comment "${TARGET_PR_ID}" "${NO_CHANGE_BODY}" > /dev/null 2>&1; then
+    echo "[WARN] Failed to post PR comment" >&2
   fi
 fi
 

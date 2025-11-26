@@ -1,0 +1,278 @@
+# Azure Pipelines configuration for Copilot Coding Agent
+# This pipeline is triggered by webhooks from Azure DevOps work item and PR events
+
+trigger: none  # Disable CI triggers, only allow manual/API triggers
+
+pr: none  # Disable PR triggers
+
+parameters:
+  - name: TRIGGER_TYPE
+    type: string
+    default: ''
+    values:
+      - work_item_assigned
+      - pr_comment
+      - ''
+  - name: ORIGINAL_NEEDS
+    type: string
+    default: ''
+  - name: TARGET_REPO_URL
+    type: string
+    default: ''
+  - name: TARGET_BRANCH
+    type: string
+    default: 'main'
+  - name: TARGET_PROJECT_NAME
+    type: string
+    default: ''
+  - name: TARGET_REPO_NAME
+    type: string
+    default: ''
+  - name: TARGET_WORK_ITEM_ID
+    type: string
+    default: ''
+  - name: WORK_ITEM_TITLE
+    type: string
+    default: ''
+  - name: WORK_ITEM_URL
+    type: string
+    default: ''
+  - name: WORK_ITEM_TYPE
+    type: string
+    default: ''
+  - name: WORK_ITEM_STATE
+    type: string
+    default: ''
+  - name: TARGET_PR_ID
+    type: string
+    default: ''
+  - name: PR_TITLE
+    type: string
+    default: ''
+  - name: PR_URL
+    type: string
+    default: ''
+  - name: SOURCE_BRANCH
+    type: string
+    default: ''
+  - name: NEW_BRANCH_NAME
+    type: string
+    default: ''
+  - name: PR_COMMENT_INSTRUCTION
+    type: string
+    default: ''
+  - name: COPILOT_AGENT_USERNAME
+    type: string
+    default: 'copilot-agent'
+  - name: COPILOT_AGENT_COMMIT_EMAIL
+    type: string
+    default: 'copilot@github.com'
+
+variables:
+  - name: ADO_ORG_URL
+    value: $(System.TeamFoundationCollectionUri)
+  - name: TRIGGER_TYPE
+    value: ${{ parameters.TRIGGER_TYPE }}
+  - name: ORIGINAL_NEEDS
+    value: ${{ parameters.ORIGINAL_NEEDS }}
+  - name: TARGET_REPO_URL
+    value: ${{ parameters.TARGET_REPO_URL }}
+  - name: TARGET_BRANCH
+    value: ${{ parameters.TARGET_BRANCH }}
+  - name: TARGET_PROJECT_NAME
+    value: ${{ parameters.TARGET_PROJECT_NAME }}
+  - name: TARGET_REPO_NAME
+    value: ${{ parameters.TARGET_REPO_NAME }}
+  - name: TARGET_WORK_ITEM_ID
+    value: ${{ parameters.TARGET_WORK_ITEM_ID }}
+  - name: WORK_ITEM_TITLE
+    value: ${{ parameters.WORK_ITEM_TITLE }}
+  - name: WORK_ITEM_URL
+    value: ${{ parameters.WORK_ITEM_URL }}
+  - name: WORK_ITEM_TYPE
+    value: ${{ parameters.WORK_ITEM_TYPE }}
+  - name: WORK_ITEM_STATE
+    value: ${{ parameters.WORK_ITEM_STATE }}
+  - name: TARGET_PR_ID
+    value: ${{ parameters.TARGET_PR_ID }}
+  - name: PR_TITLE
+    value: ${{ parameters.PR_TITLE }}
+  - name: PR_URL
+    value: ${{ parameters.PR_URL }}
+  - name: SOURCE_BRANCH
+    value: ${{ parameters.SOURCE_BRANCH }}
+  - name: NEW_BRANCH_NAME
+    value: ${{ parameters.NEW_BRANCH_NAME }}
+  - name: PR_COMMENT_INSTRUCTION
+    value: ${{ parameters.PR_COMMENT_INSTRUCTION }}
+  - name: COPILOT_AGENT_USERNAME
+    value: ${{ parameters.COPILOT_AGENT_USERNAME }}
+  - name: COPILOT_AGENT_COMMIT_EMAIL
+    value: ${{ parameters.COPILOT_AGENT_COMMIT_EMAIL }}
+
+jobs:
+  # ===========================================
+  # Work Item Assignment Workflow
+  # ===========================================
+  - job: WorkItemWorkflow
+    displayName: 'Work Item Assignment Workflow'
+    condition: eq(variables['TRIGGER_TYPE'], 'work_item_assigned')
+    pool:
+      vmImage: 'ubuntu-latest'
+    container:
+      image: satomic/copilot-cli:latest
+    steps:
+      - checkout: self
+
+      # Step 1: Acknowledge Work Item
+      - task: Bash@3
+        displayName: '1. Post acknowledgment to work item'
+        env:
+          ADO_PAT: $(ADO_PAT)
+          ADO_ORG_URL: $(ADO_ORG_URL)
+          TARGET_PROJECT_NAME: $(TARGET_PROJECT_NAME)
+          TARGET_WORK_ITEM_ID: $(TARGET_WORK_ITEM_ID)
+        inputs:
+          targetType: 'filePath'
+          filePath: 'scripts/issue_ack.sh'
+
+      # Step 2: Generate TODO Plan
+      - task: Bash@3
+        displayName: '2. Generate plan with Copilot'
+        env:
+          GITHUB_TOKEN: $(GITHUB_TOKEN)
+          ORIGINAL_NEEDS: $(ORIGINAL_NEEDS)
+          WORK_ITEM_TITLE: $(WORK_ITEM_TITLE)
+          TARGET_PROJECT_NAME: $(TARGET_PROJECT_NAME)
+          TARGET_WORK_ITEM_ID: $(TARGET_WORK_ITEM_ID)
+          WORK_ITEM_URL: $(WORK_ITEM_URL)
+        inputs:
+          targetType: 'filePath'
+          filePath: 'scripts/plan_todo.sh'
+
+      # Step 3: Load plan variables
+      - task: Bash@3
+        displayName: '3. Load plan variables'
+        name: loadPlanVars
+        inputs:
+          targetType: 'inline'
+          script: |
+            if [ -f plan.env ]; then
+              while IFS='=' read -r key value; do
+                echo "##vso[task.setvariable variable=$key]$value"
+                echo "Loaded: $key=$value"
+              done < plan.env
+            fi
+
+      # Step 4: Create Pull Request
+      - task: Bash@3
+        displayName: '4. Create pull request'
+        env:
+          ADO_PAT: $(ADO_PAT)
+          ADO_ORG_URL: $(ADO_ORG_URL)
+          TARGET_PROJECT_NAME: $(TARGET_PROJECT_NAME)
+          TARGET_REPO_NAME: $(TARGET_REPO_NAME)
+          TARGET_BRANCH: $(TARGET_BRANCH)
+          NEW_BRANCH_NAME: $(NEW_BRANCH_NAME)
+          TARGET_WORK_ITEM_ID: $(TARGET_WORK_ITEM_ID)
+          WORK_ITEM_URL: $(WORK_ITEM_URL)
+        inputs:
+          targetType: 'filePath'
+          filePath: 'scripts/create_mr.sh'
+
+      # Step 5: Load PR variables
+      - task: Bash@3
+        displayName: '5. Load PR variables'
+        name: loadPRVars
+        inputs:
+          targetType: 'inline'
+          script: |
+            if [ -f pr.env ]; then
+              while IFS='=' read -r key value; do
+                echo "##vso[task.setvariable variable=$key]$value"
+                echo "Loaded: $key=$value"
+              done < pr.env
+            fi
+
+      # Step 6: Implement Tasks
+      - task: Bash@3
+        displayName: '6. Implement tasks with Copilot'
+        env:
+          GITHUB_TOKEN: $(GITHUB_TOKEN)
+          ADO_PAT: $(ADO_PAT)
+          TARGET_REPO_URL: $(TARGET_REPO_URL)
+          TARGET_BRANCH: $(TARGET_BRANCH)
+          NEW_BRANCH_NAME: $(NEW_BRANCH_NAME)
+          COPILOT_AGENT_USERNAME: $(COPILOT_AGENT_USERNAME)
+          COPILOT_AGENT_COMMIT_EMAIL: $(COPILOT_AGENT_COMMIT_EMAIL)
+        inputs:
+          targetType: 'filePath'
+          filePath: 'scripts/implement_tasks.sh'
+
+      # Step 7: Finalize - Update PR and Work Item
+      - task: Bash@3
+        displayName: '7. Finalize - Update PR and Work Item'
+        env:
+          ADO_PAT: $(ADO_PAT)
+          ADO_ORG_URL: $(ADO_ORG_URL)
+          TARGET_PROJECT_NAME: $(TARGET_PROJECT_NAME)
+          TARGET_REPO_NAME: $(TARGET_REPO_NAME)
+          TARGET_WORK_ITEM_ID: $(TARGET_WORK_ITEM_ID)
+          NEW_PR_ID: $(NEW_PR_ID)
+          NEW_PR_URL: $(NEW_PR_URL)
+          WORK_ITEM_URL: $(WORK_ITEM_URL)
+        inputs:
+          targetType: 'filePath'
+          filePath: 'scripts/finalize.sh'
+
+      # Publish artifacts
+      - task: PublishPipelineArtifact@1
+        displayName: 'Publish workflow artifacts'
+        condition: always()
+        inputs:
+          targetPath: '$(System.DefaultWorkingDirectory)'
+          artifact: 'work-item-workflow'
+          publishLocation: 'pipeline'
+
+  # ===========================================
+  # PR Comment Workflow
+  # ===========================================
+  - job: PRCommentWorkflow
+    displayName: 'PR Comment Workflow'
+    condition: eq(variables['TRIGGER_TYPE'], 'pr_comment')
+    pool:
+      vmImage: 'ubuntu-latest'
+    container:
+      image: satomic/copilot-cli:latest
+    steps:
+      - checkout: self
+
+      # Process PR comment with Copilot
+      - task: Bash@3
+        displayName: '1. Process PR comment with Copilot'
+        env:
+          GITHUB_TOKEN: $(GITHUB_TOKEN)
+          ADO_PAT: $(ADO_PAT)
+          ADO_ORG_URL: $(ADO_ORG_URL)
+          TARGET_REPO_URL: $(TARGET_REPO_URL)
+          TARGET_BRANCH: $(TARGET_BRANCH)
+          SOURCE_BRANCH: $(SOURCE_BRANCH)
+          NEW_BRANCH_NAME: $(NEW_BRANCH_NAME)
+          TARGET_PR_ID: $(TARGET_PR_ID)
+          TARGET_PROJECT_NAME: $(TARGET_PROJECT_NAME)
+          TARGET_REPO_NAME: $(TARGET_REPO_NAME)
+          PR_COMMENT_INSTRUCTION: $(PR_COMMENT_INSTRUCTION)
+          COPILOT_AGENT_USERNAME: $(COPILOT_AGENT_USERNAME)
+          COPILOT_AGENT_COMMIT_EMAIL: $(COPILOT_AGENT_COMMIT_EMAIL)
+        inputs:
+          targetType: 'filePath'
+          filePath: 'scripts/mr_update.sh'
+
+      # Publish artifacts
+      - task: PublishPipelineArtifact@1
+        displayName: 'Publish PR update artifacts'
+        condition: always()
+        inputs:
+          targetPath: 'repo-b'
+          artifact: 'pr-update'
+          publishLocation: 'pipeline'

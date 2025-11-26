@@ -1,50 +1,34 @@
-# Copilot Coding Agent for GitLab
+# Copilot Coding Agent for Azure DevOps
 
 中文 | [English](./README.md)
 
-一个由 GitHub Copilot CLI 和 GitLab CI/CD 驱动的全自动代码智能体。该系统通过 Issue 分配和 Merge Request 评论实现自主代码实现。如果你关注在GitLab中实现AI Code Review，参考[gitlab-copilot-code-review](https://github.com/satomic/gitlab-copilot-code-review)。
+一个由 GitHub Copilot CLI 和 Azure Pipelines 驱动的全自动代码智能体。该系统通过 Work Item 分配和 Pull Request 评论实现自主代码实现。
 
 ## Demo 演示
 
-**哔哩哔哩视频演示**：  
-
-Setup：  
-- [Copilot Coding Agent for GitLab - Setup Guide](https://www.bilibili.com/video/BV1XzywBzEZw/)
-
-使用示例：  
-- [Copilot Coding Agent for GitLab - How to use](https://www.bilibili.com/video/BV19BywBgEuh)
-  - 02:30 创建 Issue 并交给 Copilot
-  - 11:24 让 Copilot 在 MR 里继续改代码
-
-样例仓库：
-- 公开 GitLab 演示仓库 [app-repo-01](https://gitlab.com/agentic-devops/app-repo-01)
-- Issue: [一个 webhook 接收器应用](https://gitlab.com/agentic-devops/app-repo-01/-/issues/9)
-- MR: [针对 issue #9 的 Copilot 生成 MR](https://gitlab.com/agentic-devops/app-repo-01/-/merge_requests/13)
-- 使用评论更新 MR: [@copilot-agent 将 readme 更改为韩语](https://gitlab.com/agentic-devops/app-repo-01/-/merge_requests/15#note_2901129017)
-
-
+敬请期待...
 
 ## 🏗️ 系统架构
 
 ```mermaid
 graph TB
     subgraph "应用仓库（目标仓库）"
-        A[GitLab Issue/MR] -->|issue分配给 Copilot| C[Webhook 触发]
-        A[GitLab Issue/MR] -->|MR评论 @copilot-agent| C[Webhook 触发]
+        A[Azure DevOps Work Item/PR] -->|Work Item 分配给 Copilot| C[Service Hook 触发]
+        A[Azure DevOps Work Item/PR] -->|PR评论 @copilot-agent| C[Service Hook 触发]
     end
     
     subgraph "Webhook 服务"
         C -->|HTTP POST| D[Flask 服务]
-        D -->|验证和提取| E[Pipeline 变量]
-        E -->|触发| F[GitLab API]
+        D -->|验证和提取| E[Pipeline 参数]
+        E -->|触发| F[Azure DevOps API]
     end
     
     subgraph "Copilot 代码智能体仓库"
-        F -->|启动 Pipeline| G[CI/CD Pipeline]
-        G -->|Issue 流程: ack → plan → create_mr| H[Issue 工作流]
-        G -->|MR Note 流程: mr_update| I[MR Note 工作流]
-        H -->|implement → finalize| J[Copilot CLI]
-        I -->|实现变更| J
+        F -->|启动 Pipeline| G[Azure Pipeline]
+        G -->|Work Item Job| H[Work Item 工作流 Job]
+        G -->|PR Comment Job| I[PR Comment 工作流 Job]
+        H -->|7 个 Tasks: ack → plan → create_pr → implement → finalize| J[Copilot CLI]
+        I -->|1 个 Task: 处理评论| J
         J -->|生成代码| K[Git 提交和推送]
     end
     
@@ -59,21 +43,21 @@ graph TB
 ### 系统组件
 
 1. **应用仓库**：你的应用代码仓库，实际开发发生的地方
-2. **Webhook 服务**：基于 Flask 的中继服务，捕获 GitLab 事件
-3. **Copilot 代码智能体仓库**：运行编码自动化的 CI/CD 编排器
+2. **Webhook 服务**：基于 Flask 的中继服务，捕获 Azure DevOps Service Hook 事件
+3. **Copilot 代码智能体仓库**：运行编码自动化的 Azure Pipeline 编排器
 
 ### 工作流概览
 
-**Issue 分配工作流**（完整自动化）：
+**Work Item 分配工作流**（完整自动化）：
 ```
-Issue 分配给 Copilot → Webhook → 触发 Pipeline → 
-确认 Issue → 生成 TODO 计划 → 创建 MR → 
-实现代码 → 推送变更 → 更新 MR 和 Issue
+Work Item 分配给 Copilot → Service Hook → 触发 Pipeline → 
+确认 Work Item → 生成 TODO 计划 → 创建 PR → 
+实现代码 → 推送变更 → 更新 PR 和 Work Item
 ```
 
-**MR Note 工作流**（快速更新）：
+**PR Comment 工作流**（快速更新）：
 ```
-在 MR 中评论 @copilot-agent → Webhook → 触发 Pipeline → 
+在 PR 中评论 @copilot-agent → Service Hook → 触发 Pipeline → 
 确认 → 实现变更 → 推送到源分支 → 
 发布总结评论
 ```
@@ -81,87 +65,74 @@ Issue 分配给 Copilot → Webhook → 触发 Pipeline →
 ## 📋 前提条件
 
 ### 必需工具
-- **GitLab 账号**（具有 API 访问权限）
-- **GitLab Runner (Docker/Kubernetes 执行器)**（用于 CI/CD 执行）
+- **Azure DevOps 组织和项目**（具有 API 访问权限）
+- **Azure Pipelines Agent**（用于 CI/CD 执行）
 - **GitHub Copilot CLI** 访问权限和订阅
 - **Docker**（可选，用于在容器中运行 webhook 服务）
 
 ### 必需权限
-- **应用仓库**：Maintainer 角色（接收 webhook 和创建 MR）
-- **Copilot 代码智能体仓库**：Owner 角色（配置 CI/CD）
-- **GitLab 个人访问令牌**，具有以下作用域：
-  - `api`（完整 API 访问）
-  - `read_repository`
-  - `write_repository`
+- **应用仓库**：Contributor 角色（接收 Service Hook 和创建 PR）
+- **Copilot 代码智能体仓库**：Project Administrator 角色（配置 Pipelines）
+- **Azure DevOps 个人访问令牌 (PAT)**，具有以下作用域：
+  - `Code (Read & Write)`
+  - `Work Items (Read & Write)`
+  - `Build (Read & Execute)`
 
 ## 🚀 管理员设置指南
 
-### 步骤 1：创建 Copilot 机器人用户（可选但推荐）
-> 建议为 Copilot 代码智能体创建一个专用的 GitLab 用户账号，以便更好地管理权限和审计活动。当然你也可以使用现有账号，但不推荐这样做。
+### 步骤 1：创建 Copilot 服务账号（可选但推荐）
+> 建议为 Copilot 代码智能体创建一个专用的 Azure DevOps 用户账号，以便更好地管理权限和审计活动。当然你也可以使用现有账号，但不推荐这样做。
 
-1. 创建一个名为 "Copilot" 或类似名称的新 GitLab 账号
-2. 为此账号生成个人访问令牌：
+1. 创建一个名为 "Copilot" 或类似名称的新 Azure DevOps 账号
+2. 为此账号生成个人访问令牌 (PAT)：
    - 前往 **User Settings** → **Personal Access Tokens**
+   - 点击 **New Token**
    - 令牌名称：`copilot-automation`
-   - 作用域：建议全选（或至少包含：`api`、`read_repository`、`write_repository`）
+   - 作用域：
+     - `Code (Read & Write)`
+     - `Work Items (Read & Write)`  
+     - `Build (Read & Execute)`
    - 安全保存令牌
-   ![#gitlab-pat](images/gitlab-pat.png)
 
 3. 为此用户授予适当的权限（选择其中一种方式）：
-   - **方案 A（推荐用于组织级使用）**：设置为 GitLab **管理员（Administrator）** 或群组 **Owner**
-     - 这样 Copilot 用户可以访问 GitLab 实例或群组下的所有仓库
+   - **方案 A（推荐用于组织级使用）**：设置为 Azure DevOps **Project Collection Administrator** 或项目 **Project Administrator**
+     - 这样 Copilot 用户可以访问组织或项目下的所有仓库
      - 管理多个项目时更方便
-   - **方案 B（推荐用于限定范围）**：将此用户添加为特定应用仓库的成员
-     - 角色：**Developer** 或 **Maintainer**
+   - **方案 B（推荐用于限定范围）**：将此用户添加为特定应用仓库的 **Contributor**
      - 更精细的权限控制，适合需要限制访问范围的场景
-   - 此用户将被分配 issue 并创建 merge request
+   - 此用户将被分配 Work Item 并创建 Pull Request
 
 ### 步骤 2：设置 Copilot 代码智能体仓库
 > 使用 Copilot 用户操作
 
-1. **通过Git URL的方式导入此仓库到你的GitLab中**
-  - 使用步骤1中创建的Copilot用户作为仓库所有者，然后导入仓库到GitLab中：  
-      ```bash
-      https://github.com/satomic/gitlab-copilot-coding-agent.git
-      ```
-      ![#gl-create-project](images/gl-create-project.png)
-      ![#gl-import-project](images/gl-import-project.png)
-      ![#gl-repo-url](images/gl-repo-url.png)
-   - 新导入的仓库的可见性应该为内部可见
-      ![#gl-import-settings](images/gl-import-settings.png)
+1. **导入此仓库到你的 Azure DevOps 中**
+   - 使用步骤1中创建的 Copilot 用户，在 Azure DevOps 中创建新仓库
+   - 导入仓库：
+     ```bash
+     https://github.com/satomic/ado-copilot-coding-agent.git
+     ```
 
-
-2. **配置 CI/CD 变量**
+2. **配置 Pipeline 变量组**
    
-   前往 **Settings** → **CI/CD** → **Variables**，添加以下变量：
+   前往 **Pipelines** → **Library** → **+ Variable group**，创建变量组 `copilot-agent-vars`：
 
-   | 变量名 | 描述 | Protected | Masked |
-   |--------|------|-----------|--------|
-   | `GITLAB_TOKEN` | 个人访问令牌（来自步骤 1） | ✅ | ✅ |
-   | `GITHUB_TOKEN` | GitHub Copilot CLI 访问令牌，包含有效的 GitHub Copilot 订阅 | ✅ | ✅ |
+   | 变量名 | 描述 | Secret |
+   |--------|------|--------|
+   | `ADO_PAT` | 个人访问令牌（来自步骤 1） | ✅ |
+   | `GITHUB_TOKEN` | GitHub Copilot CLI 访问令牌，包含有效的 GitHub Copilot 订阅 | ✅ |
 
-   生成 `GITHUB_TOKEN`，这是一个启用了“Copilot Requests”权限的细粒度个人访问令牌：
+   生成 `GITHUB_TOKEN`，这是一个启用了"Copilot Requests"权限的细粒度个人访问令牌：
    - 访问 https://github.com/settings/personal-access-tokens/new
-   - 在“Permissions”下，点击“add permissions”，选择“Copilot Requests”
+   - 在"Permissions"下，点击"add permissions"，选择"Copilot Requests"
    - 生成你的令牌
-   ![#copilot-pat](images/copilot-pat.png)
 
-  
-   ![#cicd-variables](images/cicd-variables.png)
-
-   记住，要把使用pipeline variables的角色修改一下，改为Developer
-   ![#ppl-variables-permission](images/ppl-variables-permission.png)
-
-3. **设置 GitLab Runner**
-   > 如果你的 GitLab 实例已经有可用的执行器为Docker/Kubernetes的Runner，可以跳过此步骤。
-   
-   确保你有配置好的 GitLab Runner：
-   - Docker 执行器（推荐）
-   - 可访问 Docker 镜像：`satomic/copilot-cli:latest`
-
-   如果使用标签，请确保 Runner 有相应标签，或者根据需要更新 `.gitlab-ci.yml`。新 Runner 注册可以根据GitLab页面引导完成，可以在project层级或group层级注册Runner。以project为例：
-   ![#runner-register](images/runner-register.png)
-
+3. **创建 Azure Pipeline**
+   - 前往 **Pipelines** → **New Pipeline**
+   - 选择 **Azure Repos Git**
+   - 选择你的 Copilot 代码智能体仓库
+   - 选择 **Existing Azure Pipelines YAML file**
+   - 选择 `/azure-pipelines.yml`
+   - 保存 Pipeline，记下 **Pipeline Definition ID**
 
 4. **配置 Copilot CLI 访问**
    
@@ -176,98 +147,98 @@ Issue 分配给 Copilot → Webhook → 触发 Pipeline →
 1. **创建 `.env` 文件**
    ```bash
    cat > .env << EOF
-   PIPELINE_TRIGGER_TOKEN=你的触发器令牌，在步骤2创建的仓库中 Settings → CI/CD → Pipeline trigger tokens 中生成
-   PIPELINE_PROJECT_ID=你的项目ID，此仓库的项目 ID（在 Settings → General 中找到）
-   PIPELINE_REF=main
-   GITLAB_API_BASE=https://gitlab.com # 根据需要更改为自托管实例
+   ADO_ORG_URL=https://dev.azure.com/your-organization
+   ADO_PROJECT=your-project-name
+   ADO_PAT=你的个人访问令牌
+   PIPELINE_DEFINITION_ID=你的 Pipeline Definition ID
    WEBHOOK_SECRET_TOKEN=
-   COPILOT_AGENT_USERNAME=copilot-agent # Copilot 机器人的 GitLab ID
-   COPILOT_AGENT_COMMIT_EMAIL=copilot@github.com # git 提交使用的邮箱
+   COPILOT_AGENT_USERNAME=copilot-agent
+   COPILOT_AGENT_COMMIT_EMAIL=copilot@github.com
    LISTEN_HOST=0.0.0.0
    LISTEN_PORT=8080
    EOF
    ```
-   - `PIPELINE_TRIGGER_TOKEN`：在步骤 2 中创建的仓库的 **Settings** → **CI/CD** → **Pipeline trigger tokens** 中生成
-   ![#ppl-trigger-token](images/ppl-trigger-token.png)
-   - `PIPELINE_PROJECT_ID`：此仓库的项目 ID（在 **Settings** → **General** 中找到）
-   ![#ppl-project-id](images/ppl-project-id.png)
-   - `COPILOT_AGENT_USERNAME`：步骤 1 中创建的 Copilot 机器人用户的 GitLab ID
-   ![#gitlab-id](images/gitlab-id.png)
-
+   - `ADO_ORG_URL`：你的 Azure DevOps 组织 URL
+   - `ADO_PROJECT`：目标项目名称
+   - `ADO_PAT`：步骤 1 中生成的个人访问令牌
+   - `PIPELINE_DEFINITION_ID`：步骤 2 中创建的 Pipeline 的 Definition ID
+   - `COPILOT_AGENT_USERNAME`：步骤 1 中创建的 Copilot 用户名
 
 2. **使用 Docker 运行**
    ```bash
    docker run -itd \
-     --name gitlab-copilot-coding-agent-hook \
+     --name ado-copilot-coding-agent-hook \
      -p 8080:8080 \
      --env-file .env \
      --restart unless-stopped \
-     satomic/gitlab-copilot-coding-agent-hook:latest
+     satomic/ado-copilot-coding-agent-hook:latest
    ```
+
 3. **源码运行（可选）**
    ```bash
-   git clone https://github.com/satomic/gitlab-copilot-coding-agent.git
-   cd gitlab-copilot-coding-agent/
+   git clone https://github.com/satomic/ado-copilot-coding-agent.git
+   cd ado-copilot-coding-agent/
    python3 main.py
    ```
 
-4. **Hook地址**
+4. **Hook 地址**
    得到 Webhook 服务的公网地址，例如
    - `http://your-server-ip:8080/webhook`
 
-### 步骤 4：在应用仓库中配置 Webhooks
-> 一般开发者如果想要使用 Copilot 代码智能体，只需在自己的应用仓库中配置 Webhook 即可，无需访问 Copilot 代码智能体仓库。
+### 步骤 4：在应用项目中配置 Service Hooks
+> 一般开发者如果想要使用 Copilot 代码智能体，只需在自己的应用项目中配置 Service Hook 即可，无需访问 Copilot 代码智能体仓库。
 
-1. 前往你的**应用仓库** → **Settings** → **Webhooks**
+1. 前往你的 **Azure DevOps 项目** → **Project Settings** → **Service hooks**
 
-2. **创建 Issue Webhook**
+2. **创建 Work Item Updated Hook**
+   - 点击 **+** 创建订阅
+   - 选择 **Web Hooks**
+   - 触发器：**Work item updated**
    - URL：`http://your-server-ip:8080/webhook`
-   - 密钥令牌：（与 `WEBHOOK_SECRET_TOKEN` 相同）
-   - 触发器：✅ **Issues events** 和 ✅ **Comments** (note events)
-   - 点击 **Add webhook**
-   ![#webhook](images/webhook.png)
+   - 点击 **Finish**
 
-3. **测试 webhook**
-   - 点击 **Test** → **Issue events**
+3. **创建 Pull Request Commented Hook**
+   - 点击 **+** 创建订阅
+   - 选择 **Web Hooks**
+   - 触发器：**Pull request commented on**
+   - URL：`http://your-server-ip:8080/webhook`
+   - 点击 **Finish**
+
+4. **测试 Service Hook**
+   - 点击 **Test** 发送测试事件
    - 检查 webhook 服务日志是否成功接收
    - 验证 HTTP 200/202 响应
 
 ### 步骤 5：验证
 
-1. **测试 Issue 分配**
-   - 在应用仓库中创建测试 issue
+1. **测试 Work Item 分配**
+   - 在应用项目中创建测试 Work Item
    - 将其分配给 Copilot 用户
-   ![#issue-assign](images/issue-assign.png)
-   - 观察 Copilot 代码智能体仓库中的 CI/CD pipeline 触发
-   ![#coding-agent-ppl](images/coding-agent-ppl.png)
-   - 验证 MR 创建和代码实现
-   ![#mr1](images/mr1.png)
-   ![#mr2](images/mr2.png)
+   - 观察 Copilot 代码智能体仓库中的 Azure Pipeline 触发
+   - 验证 PR 创建和代码实现
 
-2. **测试 MR Note**
-   - 在应用仓库中创建测试 MR
+2. **测试 PR Comment**
+   - 在应用仓库中创建测试 PR
    - 评论：`@copilot-agent add a hello world function`
-   ![#mr-update](images/mr-update.png)
    - 验证 pipeline 执行和代码变更
-   ![#mr-update-ppl](images/mr-update-ppl.png)
 
 3. **检查日志**
    ```bash
    # Webhook 服务日志
-   docker logs -f gitlab-copilot-coding-agent-hook
+   docker logs -f ado-copilot-coding-agent-hook
    
    # 检查保存的 webhook 有效载荷
    ls -la hooks/
    
    # 检查 pipeline 日志
-   # 前往 Copilot 代码智能体仓库 → CI/CD → Pipelines
+   # 前往 Copilot 代码智能体仓库 → Pipelines → Runs
    ```
 
 ## 📖 用户指南
 
-### 开发者：使用 Issue 分配
+### 开发者：使用 Work Item 分配
 
-1. **在应用仓库中创建 Issue**
+1. **在应用项目中创建 Work Item**
    ```markdown
    ## 需求
    - 实现用户认证
@@ -277,23 +248,23 @@ Issue 分配给 Copilot → Webhook → 触发 Pipeline →
    ```
 
 2. **分配给 Copilot**
-   - 在 issue 页面，将其分配给 "Copilot" 用户
+   - 在 Work Item 页面，将其分配给 "Copilot" 用户
    - 系统将自动开始工作
 
 3. **跟踪进度**
    - Copilot 发布确认评论，附带 pipeline 链接
-   - 创建包含 TODO 清单的 merge request
+   - 创建包含 TODO 清单的 Pull Request
    - 自动实现代码
    - 最终评论通知完成
 
 4. **审查和合并**
-   - 在 MR 中审查生成的代码
-   - 如需要可请求更改（见下方 MR Note 用法）
+   - 在 PR 中审查生成的代码
+   - 如需要可请求更改（见下方 PR Comment 用法）
    - 满意后批准并合并
 
-### 开发者：使用 MR Note 命令
+### 开发者：使用 PR Comment 命令
 
-1. **在现有 MR 中**，添加评论：
+1. **在现有 PR 中**，添加评论：
    ```
    @copilot-agent 为登录函数添加错误处理
    ```
@@ -307,18 +278,18 @@ Issue 分配给 Copilot → Webhook → 触发 Pipeline →
 3. **Copilot 将会**：
    - 确认你的请求
    - 实现更改
-   - 提交并推送到 MR 分支
+   - 提交并推送到 PR 分支
    - 发布更改摘要
 
 ### 最佳实践
 
-**编写有效的 Issue 描述**：
+**编写有效的 Work Item 描述**：
 - 明确具体的需求
 - 包含验收标准
 - 提供上下文和示例
 - 使用检查清单处理多个任务
 
-**使用 MR Note 命令**：
+**使用 PR Comment 命令**：
 - 每条评论一个清晰的指令
 - 尽可能引用具体的文件/函数
 - 简洁但描述性强
@@ -339,14 +310,15 @@ Issue 分配给 Copilot → Webhook → 触发 Pipeline →
 - `todo.md` / `todo_completed.md` - 任务清单
 - `plan.json` - 执行计划
 - `commit_msg.txt` - 生成的提交消息
-- `mr_summary.txt` - 变更摘要
+- `pr_summary.txt` - 变更摘要
 
 ## 🐛 故障排除
 
-### Webhook 未触发
+### Service Hook 未触发
 
-1. **检查 webhook 交付**
-   - 应用仓库 → Settings → Webhooks → View Recent Deliveries
+1. **检查 Service Hook 交付**
+   - Azure DevOps 项目 → Project Settings → Service hooks
+   - 查看订阅历史记录
    - 查找 2xx 状态码
 
 2. **验证 webhook 服务**
@@ -355,3 +327,37 @@ Issue 分配给 Copilot → Webhook → 触发 Pipeline →
      -H "Content-Type: application/json" \
      -d '{"test": true}'
    ```
+
+### Pipeline 未触发
+
+1. **验证 Pipeline Definition ID**
+   - 确保 `.env` 中的 `PIPELINE_DEFINITION_ID` 正确
+   - 在 Azure DevOps Pipelines 中查看 URL 获取正确的 ID
+
+2. **检查 PAT 权限**
+   - 确保 PAT 有 `Build (Read & Execute)` 权限
+   - 确保 PAT 未过期
+
+### Copilot CLI 错误
+
+1. **验证 GITHUB_TOKEN**
+   - 确保令牌有 Copilot Requests 权限
+   - 确保 GitHub 账号有有效的 Copilot 订阅
+
+2. **检查 Docker 镜像**
+   - 确保使用最新的 `satomic/copilot-cli:latest` 镜像
+   - 检查容器日志是否有认证错误
+
+### Git 推送失败
+
+1. **验证 ADO_PAT 权限**
+   - 确保 PAT 有 `Code (Read & Write)` 权限
+   - 确保 Copilot 用户有仓库的 Contributor 权限
+
+2. **检查分支策略**
+   - 某些分支可能有保护规则
+   - 确保 Copilot 用户可以推送到目标分支
+
+## 📄 许可证
+
+MIT 许可证 - 详见 [LICENSE](LICENSE) 文件

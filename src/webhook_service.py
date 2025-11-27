@@ -260,12 +260,9 @@ def _extract_work_item_variables(payload: Dict[str, Any]) -> Dict[str, str]:
         raise ValueError(f"{settings.copilot_agent_username} not assigned, ignoring event")
     
     # Extract work item details
-    work_item_id = resource.get("id", "") or resource.get("workItemId", "")
-    work_item_url = resource.get("url", "") or resource.get("_links", {}).get("html", {}).get("href", "")
-    
-    # Try to get web URL
-    if "_links" in resource:
-        work_item_url = resource["_links"].get("html", {}).get("href", work_item_url)
+    # Note: resource.id is the revision ID, workItemId is the actual work item ID
+    work_item_id = resource.get("workItemId", "") or resource.get("revision", {}).get("id", "") or resource.get("id", "")
+    work_item_url = resource.get("_links", {}).get("html", {}).get("href", "") or resource.get("url", "")
     
     original_needs = work_item_fields.get("System.Description", "")
     if len(original_needs) > settings.original_needs_max_chars:
@@ -277,16 +274,19 @@ def _extract_work_item_variables(payload: Dict[str, Any]) -> Dict[str, str]:
     resource_url = resource.get("url", "")
     project_name = ""
     
-    # Try to extract project from the resource URL
+    # First try to get project name from work item fields (most reliable)
+    project_name = work_item_fields.get("System.TeamProject", "")
+    
+    # If not found, try to extract project from the resource URL
     # Format: https://dev.azure.com/{org}/{project}/_apis/wit/workItems/{id}
-    if resource_url:
+    if not project_name and resource_url:
         parts = resource_url.split("/")
         for i, part in enumerate(parts):
             if part == "_apis" and i > 0:
                 project_name = parts[i - 1]
                 break
     
-    # If not found in URL, try resourceContainers
+    # If still not found, try resourceContainers (but this only has ID, not name)
     if not project_name:
         resource_containers = payload.get("resourceContainers", {})
         project_container = resource_containers.get("project", {})

@@ -22,50 +22,38 @@ ado_api_call() {
   local url="$2"
   local data="${3:-}"
   
-  local auth_header
-  auth_header="Authorization: Basic $(echo -n ":${ADO_PAT}" | base64)"
+  # Base64 encode PAT for Basic auth
+  local auth_token
+  auth_token=$(printf ':%s' "${ADO_PAT}" | base64 -w 0)
   
   echo "[DEBUG] API Call: $method $url" >&2
   
-  local response
+  local response_file
+  response_file=$(mktemp)
   local http_code
-  local tmp_file=""
   
   if [ -n "$data" ]; then
-    # Write data to temp file to avoid shell escaping issues
-    tmp_file=$(mktemp)
-    echo "$data" > "$tmp_file"
     echo "[DEBUG] Request payload: $data" >&2
     
-    response=$(curl --silent --show-error --write-out "\n%{http_code}" \
-      --connect-timeout 30 \
-      --max-time 60 \
-      --request "$method" \
-      --header "$auth_header" \
-      --header "Content-Type: application/json; charset=utf-8" \
-      --data-binary "@$tmp_file" \
-      "$url" 2>&1)
-    
-    rm -f "$tmp_file"
+    http_code=$(curl -s -o "$response_file" -w "%{http_code}" \
+      -X "$method" \
+      -H "Authorization: Basic ${auth_token}" \
+      -H "Content-Type: application/json" \
+      --data-raw "$data" \
+      "$url")
   else
-    response=$(curl --silent --show-error --write-out "\n%{http_code}" \
-      --connect-timeout 30 \
-      --max-time 60 \
-      --request "$method" \
-      --header "$auth_header" \
-      --header "Content-Type: application/json; charset=utf-8" \
-      "$url" 2>&1)
+    http_code=$(curl -s -o "$response_file" -w "%{http_code}" \
+      -X "$method" \
+      -H "Authorization: Basic ${auth_token}" \
+      -H "Content-Type: application/json" \
+      "$url")
   fi
   
-  local curl_exit_code=$?
-  if [ $curl_exit_code -ne 0 ]; then
-    echo "[ERROR] curl failed with exit code $curl_exit_code" >&2
-    echo "[ERROR] curl output: $response" >&2
-    return 1
-  fi
+  local body
+  body=$(cat "$response_file" 2>/dev/null)
+  rm -f "$response_file"
   
-  http_code=$(echo "$response" | tail -n1)
-  body=$(echo "$response" | sed '$d')
+  echo "[DEBUG] HTTP Code: $http_code" >&2
   
   if [[ "$http_code" -ge 200 && "$http_code" -lt 300 ]]; then
     echo "$body"

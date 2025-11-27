@@ -1,47 +1,73 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+echo "[DEBUG] ===== Script Started: mr_update.sh ====="
+echo "[DEBUG] Bash version: ${BASH_VERSION}"
+echo "[DEBUG] Working directory: $(pwd)"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+echo "[DEBUG] Script directory: ${SCRIPT_DIR}"
+
 # shellcheck source=scripts/common.sh
 source "${SCRIPT_DIR}/common.sh"
+echo "[DEBUG] Sourced common.sh successfully"
 
 cd "${REPO_ROOT}"
+echo "[DEBUG] Changed to REPO_ROOT: ${REPO_ROOT}"
 
+echo "[DEBUG] ===== Environment Variable Check ====="
 require_env ADO_PAT
+echo "[DEBUG] ADO_PAT: ${ADO_PAT:0:10}... (truncated)"
 require_env TARGET_REPO_URL
+echo "[DEBUG] TARGET_REPO_URL: ${TARGET_REPO_URL}"
 require_env TARGET_BRANCH
+echo "[DEBUG] TARGET_BRANCH: ${TARGET_BRANCH}"
 require_env SOURCE_BRANCH
+echo "[DEBUG] SOURCE_BRANCH: ${SOURCE_BRANCH}"
 require_env NEW_BRANCH_NAME
+echo "[DEBUG] NEW_BRANCH_NAME: ${NEW_BRANCH_NAME}"
 require_env TARGET_PR_ID
+echo "[DEBUG] TARGET_PR_ID: ${TARGET_PR_ID}"
 require_env PR_COMMENT_INSTRUCTION
+echo "[DEBUG] PR_COMMENT_INSTRUCTION: ${PR_COMMENT_INSTRUCTION}"
 
+echo "[DEBUG] Checking for copilot CLI..."
 if ! command -v copilot >/dev/null; then
   echo "[ERROR] copilot CLI not found in PATH" >&2
+  echo "[DEBUG] PATH: $PATH" >&2
   exit 1
 fi
+echo "[DEBUG] Copilot CLI found at: $(which copilot)"
 
 echo "[INFO] Processing PR comment request..."
 echo "[INFO] Instruction: ${PR_COMMENT_INSTRUCTION}"
 
 # Post acknowledgment comment to PR
+echo "[DEBUG] ===== Posting Acknowledgment ====="
 echo "[INFO] Posting acknowledgment to PR ${TARGET_PR_ID}..."
 
 NOTE_BODY="👀 Got it! Copilot Coding task 🚀 started at $(date -Iseconds)."
 
 if [ -n "${BUILD_BUILDURI:-}" ]; then
   NOTE_BODY="${NOTE_BODY}<br/><br/>---<br/><a href=\"${BUILD_BUILDURI}\">🔗 Copilot Coding Session</a>"
+  echo "[DEBUG] Using BUILD_BUILDURI for session link"
 elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
   PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
   NOTE_BODY="${NOTE_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
+  echo "[DEBUG] Built pipeline URL: ${PIPELINE_URL}"
 fi
 
-if ! post_pr_comment "${TARGET_PR_ID}" "${NOTE_BODY}" > /dev/null 2>&1; then
+echo "[DEBUG] Calling post_pr_comment..."
+if ! post_pr_comment "${TARGET_PR_ID}" "${NOTE_BODY}" 2>&1; then
   echo "[WARN] Failed to post acknowledgment comment" >&2
+else
+  echo "[INFO] Acknowledgment posted successfully"
 fi
 
-echo "[INFO] Acknowledgment posted successfully"
+echo "[DEBUG] ===== Repository Clone Phase ====="
+echo "[DEBUG] Generating authenticated repository URL..."
 
-python3 <<'PY' > authed_repo_url.txt
+if ! python3 <<'PY' > authed_repo_url.txt 2>&1
 import os
 from urllib.parse import quote, urlparse, urlunparse
 
@@ -53,15 +79,40 @@ netloc = f"pat:{quote(token, safe='')}@{parsed.netloc}"
 authed = urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
 print(authed)
 PY
-
-AUTHED_URL="$(cat authed_repo_url.txt)"
-rm -rf repo-b
-GIT_TERMINAL_PROMPT=0 git clone "${AUTHED_URL}" repo-b >/dev/null 2>&1
-
-if [ ! -d repo-b ]; then
-  echo "[ERROR] Failed to clone repository" >&2
+then
+  echo "[ERROR] Failed to generate authenticated URL" >&2
+  cat authed_repo_url.txt >&2
   exit 1
 fi
+
+AUTHED_URL="$(cat authed_repo_url.txt)"
+echo "[DEBUG] Repository URL prepared (credentials hidden)"
+echo "[DEBUG] Target directory: repo-b"
+
+if [ -d repo-b ]; then
+  echo "[DEBUG] Removing existing repo-b directory..."
+  rm -rf repo-b
+fi
+
+echo "[DEBUG] Cloning repository..."
+echo "[DEBUG] Git version: $(git --version)"
+
+if ! GIT_TERMINAL_PROMPT=0 git clone "${AUTHED_URL}" repo-b 2>&1; then
+  echo "[ERROR] Git clone command failed" >&2
+  echo "[DEBUG] Clone attempted to: ${TARGET_REPO_URL}" >&2
+  echo "[DEBUG] Current directory: $(pwd)" >&2
+  ls -la
+  exit 1
+fi
+
+if [ ! -d repo-b ]; then
+  echo "[ERROR] Clone succeeded but repo-b directory not found" >&2
+  echo "[DEBUG] Contents of current directory:"
+  ls -la
+  exit 1
+fi
+
+echo "[DEBUG] Repository cloned successfully to repo-b"
 
 cd repo-b
 

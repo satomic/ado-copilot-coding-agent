@@ -122,6 +122,7 @@ jobs:
         - agent.name -equals coding-agent
     container:
       image: satomic/copilot-cli:latest
+      options: --user 0:0
     steps:
       - checkout: self
 
@@ -247,6 +248,7 @@ jobs:
         - agent.name -equals coding-agent
     container:
       image: satomic/copilot-cli:latest
+      options: --user 0:0
     steps:
       - checkout: self
 

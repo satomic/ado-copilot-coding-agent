@@ -153,6 +153,7 @@ Work Item 分配给 Copilot → Service Hook → 触发 Pipeline →
    PIPELINE_DEFINITION_ID=你的 Pipeline Definition ID
    WEBHOOK_SECRET_TOKEN=
    COPILOT_AGENT_USERNAME=copilot-agent
+   COPILOT_ASSIGNEE_PREFIX=copilot
    COPILOT_AGENT_COMMIT_EMAIL=copilot@github.com
    LISTEN_HOST=0.0.0.0
    LISTEN_PORT=8080
@@ -163,6 +164,7 @@ Work Item 分配给 Copilot → Service Hook → 触发 Pipeline →
    - `ADO_PAT`：步骤 1 中生成的个人访问令牌
    - `PIPELINE_DEFINITION_ID`：步骤 2 中创建的 Pipeline 的 Definition ID
    - `COPILOT_AGENT_USERNAME`：步骤 1 中创建的 Copilot 用户名
+   - `COPILOT_ASSIGNEE_PREFIX`：用于匹配 Work Item 分配人（System.AssignedTo newValue 必须以此为前缀）
 
 2. **使用 Docker 运行**
    ```bash

@@ -101,7 +101,7 @@ class Settings:
         # Agent settings
         self.default_target_branch = os.getenv("FALLBACK_TARGET_BRANCH", "main")
         self.original_needs_max_chars = int(os.getenv("ORIGINAL_NEEDS_MAX_CHARS", "8192"))
-        self.copilot_agent_username = os.getenv("COPILOT_AGENT_USERNAME", "copilot-agent")
+        self.copilot_agent_username = os.getenv("COPILOT_AGENT_USERNAME", "copilot")
         self.copilot_agent_commit_email = os.getenv("COPILOT_AGENT_COMMIT_EMAIL", "copilot@github.com")
         
         # Target repository settings (for the app repo)
@@ -244,20 +244,33 @@ def _extract_work_item_variables(payload: Dict[str, Any]) -> Dict[str, str]:
     if "workitem.updated" not in event_type and "workitem.created" not in event_type:
         raise ValueError(f"Unsupported event type: {event_type}")
     
-    # Check if Copilot is assigned
+    # Check if System.AssignedTo field exists in the delta and matches expected prefix
+    assignment_delta = resource.get("fields", {}).get("System.AssignedTo")
+    if not isinstance(assignment_delta, dict):
+        raise ValueError("System.AssignedTo field missing from webhook delta, ignoring event")
+
+    new_assignee_raw = assignment_delta.get("newValue")
+    if new_assignee_raw is None:
+        raise ValueError("System.AssignedTo newValue missing, ignoring event")
+    new_assignee_value = str(new_assignee_raw).strip()
+    if not new_assignee_value:
+        raise ValueError("System.AssignedTo newValue empty, ignoring event")
+
+    assignee_prefix = settings.copilot_agent_username.strip().lower()
+    if assignee_prefix and not new_assignee_value.lower().startswith(assignee_prefix):
+        raise ValueError(
+            "System.AssignedTo newValue does not start with expected prefix, ignoring event"
+        )
+
+    # Check if Copilot is assigned (supports legacy username-based matching)
     assigned_to = work_item_fields.get("System.AssignedTo", "")
-    # Azure DevOps AssignedTo can be display name, email, or unique name
     assigned_to_str = str(assigned_to) if assigned_to else ""
-    
-    # Support multiple formats of the copilot agent identifier
-    is_copilot_assigned = False
-    if settings.copilot_agent_username.lower() in assigned_to_str.lower():
-        is_copilot_assigned = True
-        logger.info("%s assigned detected, will trigger pipeline", settings.copilot_agent_username)
-    
+    is_copilot_assigned = settings.copilot_agent_username.lower() in assigned_to_str.lower()
+
     if not is_copilot_assigned:
         logger.info("%s not assigned, skipping pipeline trigger", settings.copilot_agent_username)
         raise ValueError(f"{settings.copilot_agent_username} not assigned, ignoring event")
+    logger.info("%s assignment detected via prefix '%s'", settings.copilot_agent_username, assignee_prefix or "<any>")
     
     # Extract work item details
     # Note: resource.id is the revision ID, workItemId is the actual work item ID
@@ -368,16 +381,15 @@ def _trigger_ado_pipeline(variables: Dict[str, str]) -> Dict[str, Any]:
     # POST https://dev.azure.com/{organization}/{project}/_apis/pipelines/{pipelineId}/runs?api-version=7.1
     trigger_url = f"{settings.ado_org_url}/{settings.ado_project}/_apis/pipelines/{settings.ado_pipeline_id}/runs?api-version=7.1"
     
-    # Build request body with template parameters
+    # Filter out empty string values to avoid Azure DevOps validation errors
+    # Empty strings are not valid for YAML pipeline parameters
+    filtered_variables = {k: v for k, v in variables.items() if v}
+    
+    # Build request body with runtime parameters
+    # Azure DevOps API 7.1 for YAML pipelines with parameters
+    # Reference: https://learn.microsoft.com/en-us/rest/api/azure/devops/pipelines/runs/run-pipeline
     body = {
-        "resources": {
-            "repositories": {
-                "self": {
-                    "refName": f"refs/heads/{settings.pipeline_ref}"
-                }
-            }
-        },
-        "templateParameters": variables
+        "templateParameters": filtered_variables
     }
     
     # Create Basic Auth header
@@ -397,6 +409,15 @@ def _trigger_ado_pipeline(variables: Dict[str, str]) -> Dict[str, Any]:
     )
     
     response = requests.post(trigger_url, json=body, headers=headers, timeout=30)
+    # Log a curl command for debugging network issues
+    curl_body = json.dumps(body, ensure_ascii=False)
+    curl_command = (
+        f"curl -X POST '{trigger_url}' "
+        f"-H 'Content-Type: application/json' "
+        f"-H 'Authorization: Basic {auth_bytes}' "
+        f"-d '{curl_body}'"
+    )
+    logger.debug("Equivalent curl command: %s", curl_command)
     response.raise_for_status()
     
     return response.json()

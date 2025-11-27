@@ -117,7 +117,9 @@ jobs:
     displayName: 'Work Item Assignment Workflow'
     condition: eq(variables['TRIGGER_TYPE'], 'work_item_assigned')
     pool:
-      vmImage: 'ubuntu-latest'
+      name: copilot-coding-agent-runner
+      demands:
+        - agent.name -equals coding-agent
     container:
       image: satomic/copilot-cli:latest
     steps:
@@ -240,7 +242,9 @@ jobs:
     displayName: 'PR Comment Workflow'
     condition: eq(variables['TRIGGER_TYPE'], 'pr_comment')
     pool:
-      vmImage: 'ubuntu-latest'
+      name: copilot-coding-agent-runner
+      demands:
+        - agent.name -equals coding-agent
     container:
       image: satomic/copilot-cli:latest
     steps:

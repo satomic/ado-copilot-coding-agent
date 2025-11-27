@@ -29,23 +29,31 @@ ado_api_call() {
   
   local response
   local http_code
+  local tmp_file=""
   
   if [ -n "$data" ]; then
+    # Write data to temp file to avoid shell escaping issues
+    tmp_file=$(mktemp)
+    echo "$data" > "$tmp_file"
+    echo "[DEBUG] Request payload: $data" >&2
+    
     response=$(curl --silent --show-error --write-out "\n%{http_code}" \
       --connect-timeout 30 \
       --max-time 60 \
       --request "$method" \
       --header "$auth_header" \
-      --header "Content-Type: application/json" \
-      --data "$data" \
+      --header "Content-Type: application/json; charset=utf-8" \
+      --data-binary "@$tmp_file" \
       "$url" 2>&1)
+    
+    rm -f "$tmp_file"
   else
     response=$(curl --silent --show-error --write-out "\n%{http_code}" \
       --connect-timeout 30 \
       --max-time 60 \
       --request "$method" \
       --header "$auth_header" \
-      --header "Content-Type: application/json" \
+      --header "Content-Type: application/json; charset=utf-8" \
       "$url" 2>&1)
   fi
   
@@ -74,7 +82,7 @@ post_work_item_comment() {
   local work_item_id="$1"
   local comment_text="$2"
   
-  local api_url="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_apis/wit/workItems/${work_item_id}/comments?api-version=7.1-preview.4"
+  local api_url="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_apis/wit/workItems/${work_item_id}/comments?api-version=7.0-preview.3"
   local payload
   payload=$(jq -n --arg text "$comment_text" '{"text": $text}')
   

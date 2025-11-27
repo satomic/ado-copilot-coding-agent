@@ -74,8 +74,14 @@ from urllib.parse import quote, urlparse, urlunparse
 token = os.environ["ADO_PAT"]
 repo = os.environ["TARGET_REPO_URL"]
 parsed = urlparse(repo)
+
+# Remove any existing username from netloc (e.g., "nekoiru@dev.azure.com" -> "dev.azure.com")
+netloc = parsed.netloc
+if '@' in netloc:
+    netloc = netloc.split('@', 1)[1]
+
 # Azure DevOps uses PAT as password with empty username or any username
-netloc = f"pat:{quote(token, safe='')}@{parsed.netloc}"
+netloc = f"pat:{quote(token, safe='')}@{netloc}"
 authed = urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
 print(authed)
 PY
@@ -87,6 +93,7 @@ fi
 
 AUTHED_URL="$(cat authed_repo_url.txt)"
 echo "[DEBUG] Repository URL prepared (credentials hidden)"
+echo "[DEBUG] Original URL: ${TARGET_REPO_URL}"
 echo "[DEBUG] Target directory: repo-b"
 
 if [ -d repo-b ]; then

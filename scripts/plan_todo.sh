@@ -6,7 +6,8 @@ source "${SCRIPT_DIR}/common.sh"
 
 cd "${REPO_ROOT}"
 
-require_env ORIGINAL_NEEDS
+# ORIGINAL_NEEDS is optional - may be empty for work items without description
+ORIGINAL_NEEDS="${ORIGINAL_NEEDS:-}"
 require_env WORK_ITEM_TITLE
 require_env TARGET_PROJECT_NAME
 
@@ -16,6 +17,7 @@ if ! command -v copilot >/dev/null; then
 fi
 
 echo "[INFO] Generating execution plan with Copilot..."
+echo "[DEBUG] ORIGINAL_NEEDS: ${ORIGINAL_NEEDS:-<empty>}"
 
 # Build comprehensive prompt for Copilot
 PLAN_PROMPT="You are GitHub Copilot CLI acting as a technical delivery lead.

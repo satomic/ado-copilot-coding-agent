@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict
@@ -74,6 +75,31 @@ def _configure_logging() -> logging.Logger:
 
 app = Flask(__name__)
 logger = _configure_logging()
+
+# Simple in-memory cache for deduplication (max 1000 items, LRU)
+_processed_events: OrderedDict[str, float] = OrderedDict()
+_MAX_CACHE_SIZE = 1000
+
+
+def _mark_event_processed(event_key: str) -> bool:
+    """Mark an event as processed. Returns True if it was already processed."""
+    current_time = datetime.utcnow().timestamp()
+    
+    # Check if already processed (within last 5 minutes)
+    if event_key in _processed_events:
+        last_processed = _processed_events[event_key]
+        if current_time - last_processed < 300:  # 5 minutes
+            return True  # Already processed recently
+    
+    # Mark as processed
+    _processed_events[event_key] = current_time
+    _processed_events.move_to_end(event_key)  # Move to end (most recent)
+    
+    # Trim cache if too large
+    while len(_processed_events) > _MAX_CACHE_SIZE:
+        _processed_events.popitem(last=False)  # Remove oldest
+    
+    return False  # Not processed before
 
 
 def _sanitize_headers(headers: Any) -> Dict[str, str]:
@@ -161,8 +187,18 @@ def _extract_pr_comment_variables(payload: Dict[str, Any]) -> Dict[str, str]:
     resource = payload.get("resource", {})
     comment = resource.get("comment", {})
     comment_content = comment.get("content", "")
+    comment_id = comment.get("id", "")
     author = comment.get("author", {})
     author_unique_name = author.get("uniqueName", "").lower()
+    
+    pull_request = resource.get("pullRequest", {})
+    pr_id = pull_request.get("pullRequestId", "")
+    
+    # Check 0: Deduplication - avoid processing the same comment twice
+    # Azure DevOps may send duplicate webhook events for the same comment
+    event_key = f"pr_comment:{pr_id}:{comment_id}"
+    if _mark_event_processed(event_key):
+        raise ValueError(f"Comment {comment_id} on PR #{pr_id} already processed, ignoring duplicate")
     
     # Check 1: Author should NOT be the copilot agent
     copilot_username_lower = settings.copilot_agent_username.lower()
@@ -189,12 +225,10 @@ def _extract_pr_comment_variables(payload: Dict[str, Any]) -> Dict[str, str]:
     if not is_mentioned:
         raise ValueError(f"{settings.copilot_agent_username} not mentioned in comment")
     
-    pull_request = resource.get("pullRequest", {})
     repository = pull_request.get("repository", {})
     
     source_branch = pull_request.get("sourceRefName", "").replace("refs/heads/", "")
     target_branch = pull_request.get("targetRefName", "").replace("refs/heads/", "")
-    pr_id = pull_request.get("pullRequestId", "")
     
     # Get repository URL
     repo_url = repository.get("remoteUrl", "")

@@ -8,11 +8,10 @@ pr: none  # Disable PR triggers
 parameters:
   - name: TRIGGER_TYPE
     type: string
-    default: ''
+    default: 'work_item_assigned'
     values:
       - work_item_assigned
       - pr_comment
-      - ''
   - name: ORIGINAL_NEEDS
     type: string
     default: ''

@@ -91,7 +91,7 @@ class Settings:
         # Azure DevOps Pipeline settings
         self.ado_org_url = self._require("ADO_ORG_URL")  # e.g., https://dev.azure.com/myorg
         self.ado_project = self._require("ADO_PROJECT")  # Project name
-        self.ado_pipeline_id = self._require("ADO_PIPELINE_ID")  # Pipeline ID to trigger
+        self.ado_pipeline_id = self._require("PIPELINE_DEFINITION_ID")  # Pipeline ID to trigger
         self.ado_pat = self._require("ADO_PAT")  # Personal Access Token
         self.pipeline_ref = os.getenv("PIPELINE_REF", "main")
         
@@ -295,10 +295,22 @@ def _extract_work_item_variables(payload: Dict[str, Any]) -> Dict[str, str]:
     # Get target branch from work item fields or use default
     target_branch = work_item_fields.get("Custom.TargetBranch", "") or settings.default_target_branch
     
-    # Get repository URL - this might need to be configured or extracted from related work items
-    # For now, we'll construct it from the organization URL and project
-    target_repo_url = os.getenv("TARGET_REPO_URL", "")
-    target_repo_name = os.getenv("TARGET_REPO_NAME", "")
+    # Extract repository name from System.Tags (format: "repo:repo-name")
+    tags = work_item_fields.get("System.Tags", "")
+    target_repo_name = ""
+    if tags:
+        for tag in tags.split(";"):
+            tag = tag.strip()
+            if tag.lower().startswith("repo:"):
+                target_repo_name = tag[5:].strip()
+                break
+    
+    # Build repository URL from org URL, project name, and repo name
+    # Format: https://dev.azure.com/{org}/{project}/_git/{repo}
+    target_repo_url = ""
+    if target_repo_name and project_name:
+        target_repo_url = f"{settings.ado_org_url}/{project_name}/_git/{target_repo_name}"
+        logger.debug("Constructed target repo URL from tags: %s", target_repo_url)
     
     variables = {
         "TRIGGER_TYPE": "work_item_assigned",

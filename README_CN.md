@@ -132,7 +132,7 @@ Work Item 分配给 Copilot → Service Hook → 触发 Pipeline →
    - 选择你的 Copilot 代码智能体仓库
    - 选择 **Existing Azure Pipelines YAML file**
    - 选择 `/azure-pipelines.yml`
-   - 保存 Pipeline，记下 **Pipeline Definition ID**
+   - 保存 Pipeline，记下 **Pipeline Definition ID**, 可在 Pipeline URL 中找到
 
 4. **配置 Copilot CLI 访问**
    

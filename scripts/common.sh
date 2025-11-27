@@ -32,17 +32,28 @@ ado_api_call() {
   
   if [ -n "$data" ]; then
     response=$(curl --silent --show-error --write-out "\n%{http_code}" \
+      --connect-timeout 30 \
+      --max-time 60 \
       --request "$method" \
       --header "$auth_header" \
       --header "Content-Type: application/json" \
       --data "$data" \
-      "$url")
+      "$url" 2>&1)
   else
     response=$(curl --silent --show-error --write-out "\n%{http_code}" \
+      --connect-timeout 30 \
+      --max-time 60 \
       --request "$method" \
       --header "$auth_header" \
       --header "Content-Type: application/json" \
-      "$url")
+      "$url" 2>&1)
+  fi
+  
+  local curl_exit_code=$?
+  if [ $curl_exit_code -ne 0 ]; then
+    echo "[ERROR] curl failed with exit code $curl_exit_code" >&2
+    echo "[ERROR] curl output: $response" >&2
+    return 1
   fi
   
   http_code=$(echo "$response" | tail -n1)

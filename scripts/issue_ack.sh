@@ -12,6 +12,16 @@ require_env TARGET_PROJECT_NAME
 require_env TARGET_WORK_ITEM_ID
 
 echo "[INFO] Posting acknowledgment to work item ${TARGET_WORK_ITEM_ID}..."
+echo "[DEBUG] ADO_ORG_URL: ${ADO_ORG_URL}"
+echo "[DEBUG] TARGET_PROJECT_NAME: ${TARGET_PROJECT_NAME}"
+
+# Test network connectivity
+echo "[DEBUG] Testing network connectivity..."
+if curl --silent --connect-timeout 10 --max-time 15 -o /dev/null -w "%{http_code}" "https://dev.azure.com" | grep -q "200\|301\|302"; then
+  echo "[DEBUG] Network connectivity OK"
+else
+  echo "[WARN] Network connectivity test failed, but continuing..."
+fi
 
 # Build the note body with pipeline link if available
 NOTE_BODY="👀 Got it! Copilot Coding task 🚀 started at $(date -Iseconds)."

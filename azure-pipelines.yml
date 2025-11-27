@@ -68,6 +68,7 @@ parameters:
     default: 'copilot@github.com'
 
 variables:
+  - group: copilot-agent-vars
   - name: ADO_ORG_URL
     value: $(System.TeamFoundationCollectionUri)
   - name: TRIGGER_TYPE

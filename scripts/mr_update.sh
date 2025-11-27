@@ -65,15 +65,29 @@ fi
 
 cd repo-b
 
+echo "[DEBUG] Repository cloned, current directory: $(pwd)"
+echo "[DEBUG] Available branches:"
+git branch -a
+
 echo "[INFO] Checking out source branch ${SOURCE_BRANCH}..."
-git fetch origin "${SOURCE_BRANCH}" >/dev/null 2>&1 || {
+echo "[DEBUG] Fetching branch ${SOURCE_BRANCH} from origin..."
+if ! git fetch origin "${SOURCE_BRANCH}" 2>&1; then
   echo "[ERROR] Failed to fetch source branch ${SOURCE_BRANCH}" >&2
+  echo "[DEBUG] Remote branches available:"
+  git ls-remote --heads origin
   exit 1
-}
-git checkout "${SOURCE_BRANCH}" >/dev/null 2>&1 || {
+fi
+
+echo "[DEBUG] Checking out branch ${SOURCE_BRANCH}..."
+if ! git checkout "${SOURCE_BRANCH}" 2>&1; then
   echo "[ERROR] Failed to checkout source branch ${SOURCE_BRANCH}" >&2
+  echo "[DEBUG] Local branches:"
+  git branch -a
   exit 1
-}
+fi
+
+echo "[DEBUG] Successfully checked out ${SOURCE_BRANCH}"
+echo "[DEBUG] Current branch: $(git branch --show-current)"
 
 echo "[INFO] Building implementation prompt for Copilot..."
 
@@ -112,18 +126,35 @@ Output format:
 Generate the implementation now."
 
 echo "[INFO] Invoking Copilot for code generation (timeout: 3600s)..."
+echo "[DEBUG] Copilot prompt length: ${#IMPL_PROMPT} characters"
+echo "[DEBUG] Current working directory for Copilot: $(pwd)"
+echo "[DEBUG] Files in current directory:"
+ls -la
+
 if timeout 3600 copilot -p "$IMPL_PROMPT" --allow-all-tools > patch_raw.txt 2>&1; then
   echo "[INFO] Copilot code generation completed"
+  echo "[DEBUG] Raw output size: $(wc -c < patch_raw.txt) bytes"
+  echo "[DEBUG] First 500 chars of output:"
+  head -c 500 patch_raw.txt || true
+  
   # Clean ANSI escape sequences and carriage returns
   sed -E 's/\x1B\[[0-9;]*[A-Za-z]//g' patch_raw.txt | tr -d '\r' > patch_clean.txt
   mv patch_clean.txt patch_raw.txt
+  echo "[DEBUG] Cleaned output size: $(wc -c < patch_raw.txt) bytes"
 else
   EXIT_CODE=$?
+  echo "[ERROR] Copilot command failed!" >&2
+  echo "[DEBUG] Exit code: ${EXIT_CODE}" >&2
   if [ $EXIT_CODE -eq 124 ]; then
     echo "[ERROR] Copilot timed out after 3600 seconds" >&2
+  elif [ $EXIT_CODE -eq 127 ]; then
+    echo "[ERROR] Copilot command not found" >&2
+    echo "[DEBUG] PATH: $PATH" >&2
+    echo "[DEBUG] Which copilot: $(which copilot || echo 'not found')" >&2
   else
     echo "[ERROR] Copilot failed with exit code ${EXIT_CODE}" >&2
   fi
+  echo "[DEBUG] Output from failed command:"
   cat patch_raw.txt >&2
   exit 1
 fi
@@ -136,16 +167,23 @@ GIT_USER_EMAIL="${COPILOT_AGENT_COMMIT_EMAIL:-copilot@github.com}"
 git config user.name "${GIT_USER_NAME}"
 git config user.email "${GIT_USER_EMAIL}"
 
+echo "[DEBUG] ===== Change Detection Phase ====="
 echo "[DEBUG] Current git status:"
 git status
 
 echo "[DEBUG] Checking for tracked file modifications..."
 if ! git diff --quiet 2>/dev/null; then
-  echo "[DEBUG] Found modified tracked files"
+  echo "[DEBUG] Found modified tracked files:"
+  git diff --name-only
+else
+  echo "[DEBUG] No modified tracked files"
 fi
 
 if ! git diff --cached --quiet 2>/dev/null; then
-  echo "[DEBUG] Found staged changes"
+  echo "[DEBUG] Found staged changes:"
+  git diff --cached --name-only
+else
+  echo "[DEBUG] No staged changes"
 fi
 
 # Check if there are any changes (tracked modifications or untracked files)
@@ -153,44 +191,60 @@ HAS_CHANGES=false
 
 if ! git diff --quiet 2>/dev/null || ! git diff --cached --quiet 2>/dev/null; then
   HAS_CHANGES=true
+  echo "[DEBUG] HAS_CHANGES=true (tracked modifications or staged)"
 fi
 
 echo "[DEBUG] Listing untracked files..."
-git ls-files --others --exclude-standard || true
+ALL_UNTRACKED=$(git ls-files --others --exclude-standard || true)
+echo "[DEBUG] All untracked files:"
+echo "${ALL_UNTRACKED:-<none>}"
 
 # Exclude intermediate files from being tracked
-UNTRACKED_FILES=$(git ls-files --others --exclude-standard | grep -v -E '(patch_raw\.txt|copilot\.patch|todo\.md|todo_completed\.md|plan\.json|commit_msg\.txt|commit_msg_raw\.txt|pr_summary\.txt|__pycache__|\.pyc$)' || true)
+UNTRACKED_FILES=$(git ls-files --others --exclude-standard | grep -v -E '(patch_raw\.txt|copilot\.patch|todo\.md|todo_completed\.md|plan\.json|commit_msg\.txt|commit_msg_raw\.txt|pr_summary\.txt|authed_repo_url\.txt|__pycache__|\.pyc$)' || true)
 
-echo "[DEBUG] Untracked files to be added: ${UNTRACKED_FILES:-<none>}"
+echo "[DEBUG] Untracked files to be added (after exclusions): ${UNTRACKED_FILES:-<none>}"
 
 if [ -n "$UNTRACKED_FILES" ]; then
   HAS_CHANGES=true
+  echo "[DEBUG] HAS_CHANGES=true (untracked files present)"
 fi
 
+echo "[DEBUG] Final HAS_CHANGES value: $HAS_CHANGES"
+
 if [ "$HAS_CHANGES" = true ]; then
-  echo "[INFO] Changes detected, staging files (excluding intermediate files)..."
+  echo "[INFO] ===== Changes detected, starting commit process ====="
   
   # Stage tracked file modifications
-  echo "[DEBUG] Staging modified tracked files..."
-  git add -u || {
+  echo "[DEBUG] Staging modified tracked files (git add -u)..."
+  if git add -u 2>&1; then
+    echo "[DEBUG] Successfully staged tracked files"
+    echo "[DEBUG] Files staged by 'git add -u':"
+    git diff --cached --name-only
+  else
     echo "[ERROR] Failed to stage tracked files" >&2
     git status
     exit 1
-  }
+  fi
   
   # Add new files except intermediate ones
   if [ -n "$UNTRACKED_FILES" ]; then
     echo "[DEBUG] Adding new files: $UNTRACKED_FILES"
-    echo "$UNTRACKED_FILES" | xargs -r git add || {
+    if echo "$UNTRACKED_FILES" | xargs -r git add 2>&1; then
+      echo "[DEBUG] Successfully added untracked files"
+    else
       echo "[ERROR] Failed to add new files" >&2
       exit 1
-    }
+    fi
+  else
+    echo "[DEBUG] No untracked files to add"
   fi
   
-  echo "[DEBUG] Staged changes:"
+  echo "[DEBUG] ===== All staged changes ====="
   git diff --cached --stat
+  echo "[DEBUG] Detailed file list:"
+  git diff --cached --name-only
   
-  echo "[INFO] Generating commit message with Copilot..."
+  echo "[INFO] ===== Generating commit message with Copilot ====="
   COMMIT_MSG_PROMPT="Generate a concise conventional commit message for the following changes.
   
 Changes summary:
@@ -205,14 +259,20 @@ Requirements:
 
 Generate the commit message now."
 
-  # Let Copilot create the file directly
-  timeout 60 copilot -p "$COMMIT_MSG_PROMPT" --allow-all-tools 2>&1 || true
+  echo "[DEBUG] Invoking Copilot for commit message (timeout: 60s)..."
+  if timeout 60 copilot -p "$COMMIT_MSG_PROMPT" --allow-all-tools 2>&1; then
+    echo "[DEBUG] Copilot commit message generation completed"
+  else
+    echo "[WARN] Copilot commit message generation failed or timed out"
+  fi
   
   # Read the commit message from the file created by Copilot
   if [ -f commit_msg.txt ]; then
     COMMIT_MSG=$(cat commit_msg.txt | tr -d '\r\n' | xargs)
+    echo "[DEBUG] Read commit message from file: '$COMMIT_MSG'"
   else
     COMMIT_MSG=""
+    echo "[DEBUG] No commit_msg.txt file found"
   fi
   
   if [ -z "$COMMIT_MSG" ]; then
@@ -222,14 +282,25 @@ Generate the commit message now."
     echo "[INFO] Generated commit message: $COMMIT_MSG"
   fi
   
-  echo "[DEBUG] Committing changes..."
-  if ! git commit -m "$COMMIT_MSG"; then
+  echo "[DEBUG] ===== Committing changes ====="
+  echo "[DEBUG] Commit message: '$COMMIT_MSG'"
+  echo "[DEBUG] Git user: ${GIT_USER_NAME} <${GIT_USER_EMAIL}>"
+  
+  if git commit -m "$COMMIT_MSG" 2>&1; then
+    echo "[DEBUG] Commit successful"
+    echo "[DEBUG] Commit hash: $(git rev-parse HEAD)"
+    echo "[DEBUG] Commit log:"
+    git log -1 --stat
+  else
     echo "[ERROR] Git commit failed" >&2
+    echo "[DEBUG] Git status after failed commit:"
     git status
+    echo "[DEBUG] Staged changes:"
+    git diff --cached --stat
     exit 1
   fi
   
-  echo "[INFO] Pushing changes to ${SOURCE_BRANCH}..."
+  echo "[INFO] ===== Pushing changes to ${SOURCE_BRANCH} ====="
   
   # Retry push up to 3 times
   PUSH_RETRY=0
@@ -237,18 +308,27 @@ Generate the commit message now."
   PUSH_SUCCESS=false
   
   while [ $PUSH_RETRY -lt $PUSH_MAX_RETRIES ]; do
-    echo "[DEBUG] Push attempt $((PUSH_RETRY + 1))/$PUSH_MAX_RETRIES..."
+    echo "[DEBUG] Push attempt $((PUSH_RETRY + 1))/$PUSH_MAX_RETRIES to origin/${SOURCE_BRANCH}..."
+    echo "[DEBUG] Remote URL: $(git remote get-url origin | sed 's/:[^@]*@/:***@/')"
     
-    if git push origin "${SOURCE_BRANCH}" 2>&1; then
+    PUSH_OUTPUT=$(git push origin "${SOURCE_BRANCH}" 2>&1) || PUSH_FAILED=true
+    echo "$PUSH_OUTPUT"
+    
+    if [ "${PUSH_FAILED:-false}" = "false" ]; then
       PUSH_SUCCESS=true
       echo "[INFO] Push succeeded"
+      echo "[DEBUG] Remote branch status:"
+      git ls-remote origin "${SOURCE_BRANCH}"
       break
     else
       PUSH_RETRY=$((PUSH_RETRY + 1))
+      echo "[WARN] Push failed with output:" >&2
+      echo "$PUSH_OUTPUT" >&2
       if [ $PUSH_RETRY -lt $PUSH_MAX_RETRIES ]; then
-        echo "[WARN] Push failed, retrying in 5 seconds..." >&2
+        echo "[WARN] Retrying in 5 seconds..." >&2
         sleep 5
       fi
+      PUSH_FAILED=false
     fi
   done
   

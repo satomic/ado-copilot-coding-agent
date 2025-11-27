@@ -126,6 +126,32 @@ Work Item 分配给 Copilot → Service Hook → 触发 Pipeline →
    - 在"Permissions"下，点击"add permissions"，选择"Copilot Requests"
    - 生成你的令牌
 
+   **关于 Copilot 用户名配置**：
+   - `COPILOT_AGENT_USERNAME`：Copilot 代理的用户名，用于识别 PR 评论中的提及（例如 `@copilot` 或 `@<copilot>`）
+   - `COPILOT_AGENT_USER_ID`：Copilot 用户的 Azure DevOps GUID（可选但推荐）
+   - 此配置确保：
+     1. **Work Item 分配**：当 Work Item 分配给 Copilot 用户时触发
+     2. **PR 评论处理**：只处理包含 `@copilot`、`@<copilot>` 或 `@<USER-ID>` 的评论
+     3. **避免自我响应**：自动过滤 Copilot 自己发布的评论，防止无限循环
+   
+   **获取 Copilot 用户 ID**：
+   
+   使用提供的辅助脚本自动获取（脚本会自动读取 `.env` 配置）：
+   ```bash
+   python scripts/get_copilot_user_id.py
+   ```
+   
+   脚本会输出类似内容：
+   ```
+   ✅ Copilot User Found!
+   User ID: e812a807-4726-692a-a191-8e643c43f075
+   
+   Add this to your .env file:
+   COPILOT_AGENT_USER_ID=e812a807-4726-692a-a191-8e643c43f075
+   ```
+   
+   详细说明请参考：[COPILOT_USER_ID_GUIDE.md](./COPILOT_USER_ID_GUIDE.md)
+
 3. **创建 Azure Pipeline**
    - 前往 **Pipelines** → **New Pipeline**
    - 选择 **Azure Repos Git**
@@ -155,6 +181,7 @@ Work Item 分配给 Copilot → Service Hook → 触发 Pipeline →
    COPILOT_AGENT_USERNAME=copilot-agent
    COPILOT_ASSIGNEE_PREFIX=copilot
    COPILOT_AGENT_COMMIT_EMAIL=copilot@github.com
+   COPILOT_AGENT_USER_ID=  # 可选：Copilot 用户的 Azure DevOps GUID
    LISTEN_HOST=0.0.0.0
    LISTEN_PORT=8080
    EOF
@@ -165,6 +192,9 @@ Work Item 分配给 Copilot → Service Hook → 触发 Pipeline →
    - `PIPELINE_DEFINITION_ID`：步骤 2 中创建的 Pipeline 的 Definition ID
    - `COPILOT_AGENT_USERNAME`：步骤 1 中创建的 Copilot 用户名
    - `COPILOT_ASSIGNEE_PREFIX`：用于匹配 Work Item 分配人（System.AssignedTo newValue 必须以此为前缀）
+   - `COPILOT_AGENT_USER_ID`：（可选但推荐）Copilot 用户的 GUID，用于识别 `@<USER-ID>` 格式的提及
+     - 使用 `python scripts/get_copilot_user_id.py` 获取
+     - 详见 [COPILOT_USER_ID_GUIDE.md](./COPILOT_USER_ID_GUIDE.md)
 
 2. **使用 Docker 运行**
    ```bash
@@ -266,22 +296,65 @@ Work Item 分配给 Copilot → Service Hook → 触发 Pipeline →
 
 ### 开发者：使用 PR Comment 命令
 
+**PR 评论处理逻辑**：
+
+Webhook 服务会自动处理 Pull Request 评论事件（`ms.vss-code.git-pullrequest-comment-event`），基于以下规则：
+
+1. **评论者验证**：
+   - 评论者必须**不是** Copilot 代理本身
+   - 检查评论作者的 `uniqueName` 字段，确保不包含 `COPILOT_AGENT_USERNAME` 配置的用户名
+   - 这可防止 Copilot 响应自己的评论，避免无限循环
+
+2. **提及验证**：
+   - 评论内容必须包含 Copilot 代理的提及
+   - 支持的格式（不区分大小写）：
+     - `@copilot` - 标准提及格式
+     - `@<copilot>` - Azure DevOps 角括号格式
+     - `@COPILOT` - 大写变体
+   - 提及可以在评论的任何位置
+
+3. **自动触发**：
+   - 当满足以上两个条件时，自动触发 Azure Pipeline 的 PR Comment 工作流
+   - Pipeline 会：
+     - 发布确认评论
+     - 克隆 PR 的源分支
+     - 实现请求的更改
+     - 提交并推送到源分支
+     - 发布完成摘要
+
+**使用示例**：
+
 1. **在现有 PR 中**，添加评论：
    ```
-   @copilot-agent 为登录函数添加错误处理
+   @copilot 为登录函数添加错误处理
+   ```
+   或
+   ```
+   @<copilot> add unit tests for authentication
    ```
 
 2. **支持的指令**
-   - 添加功能：`@copilot-agent 为认证添加单元测试`
-   - 修复 bug：`@copilot-agent 修复第 45 行的空指针异常`
-   - 重构：`@copilot-agent 重构用户服务以使用依赖注入`
-   - 更新：`@copilot-agent 将依赖项更新到最新版本`
+   - 添加功能：`@copilot 为认证添加单元测试`
+   - 修复 bug：`@copilot 修复第 45 行的空指针异常`
+   - 重构：`@copilot 重构用户服务以使用依赖注入`
+   - 更新：`@copilot 将依赖项更新到最新版本`
+   - 文档：`@copilot 增加 README 文档`
+   
+   **注意**：如果你在 Azure DevOps Web UI 中使用 @ 提及功能选择 Copilot 用户，
+   系统会自动使用 `@<USER-ID>` 格式。为了让这种格式生效，请确保已配置 
+   `COPILOT_AGENT_USER_ID` 环境变量。详见 [COPILOT_USER_ID_GUIDE.md](./COPILOT_USER_ID_GUIDE.md)
 
 3. **Copilot 将会**：
-   - 确认你的请求
+   - 确认你的请求（发布 "👀 Got it!" 评论）
    - 实现更改
    - 提交并推送到 PR 分支
    - 发布更改摘要
+
+**注意事项**：
+- 每条评论只包含一个清晰的指令
+- Copilot 的回复评论会被自动忽略
+- 等待当前任务完成后再发出下一条指令
+- 所有评论和操作都会记录在 Pipeline 日志中
 
 ### 最佳实践
 

@@ -102,6 +102,7 @@ class Settings:
         self.default_target_branch = os.getenv("FALLBACK_TARGET_BRANCH", "main")
         self.original_needs_max_chars = int(os.getenv("ORIGINAL_NEEDS_MAX_CHARS", "8192"))
         self.copilot_agent_username = os.getenv("COPILOT_AGENT_USERNAME", "copilot")
+        self.copilot_agent_user_id = os.getenv("COPILOT_AGENT_USER_ID", "")  # Azure DevOps user GUID
         self.copilot_agent_commit_email = os.getenv("COPILOT_AGENT_COMMIT_EMAIL", "copilot@github.com")
         
         # Target repository settings (for the app repo)
@@ -160,12 +161,33 @@ def _extract_pr_comment_variables(payload: Dict[str, Any]) -> Dict[str, str]:
     resource = payload.get("resource", {})
     comment = resource.get("comment", {})
     comment_content = comment.get("content", "")
+    author = comment.get("author", {})
+    author_unique_name = author.get("uniqueName", "").lower()
     
-    # Check if copilot agent is mentioned
-    agent_mention = f"@{settings.copilot_agent_username}"
-    # Also support Azure DevOps mention format: @<display name>
-    if agent_mention not in comment_content.lower() and settings.copilot_agent_username.lower() not in comment_content.lower():
-        raise ValueError(f"{agent_mention} not mentioned in comment")
+    # Check 1: Author should NOT be the copilot agent
+    copilot_username_lower = settings.copilot_agent_username.lower()
+    if copilot_username_lower in author_unique_name:
+        raise ValueError(f"Comment author is {settings.copilot_agent_username}, ignoring self-comment")
+    
+    # Check 2: Copilot agent must be mentioned in the comment
+    # Support multiple mention formats:
+    # - @copilot (username)
+    # - @<copilot> (username in brackets)
+    # - @<USER-ID> (Azure DevOps user ID in brackets)
+    agent_mentions = [
+        f"@{settings.copilot_agent_username}",  # @copilot
+        f"@<{settings.copilot_agent_username}>",  # @<copilot>
+    ]
+    
+    # Add user ID mention format if configured
+    if settings.copilot_agent_user_id:
+        agent_mentions.append(f"@<{settings.copilot_agent_user_id}>")  # @<E812A807-...>
+    
+    comment_content_lower = comment_content.lower()
+    is_mentioned = any(mention.lower() in comment_content_lower for mention in agent_mentions)
+    
+    if not is_mentioned:
+        raise ValueError(f"{settings.copilot_agent_username} not mentioned in comment")
     
     pull_request = resource.get("pullRequest", {})
     repository = pull_request.get("repository", {})
@@ -181,12 +203,29 @@ def _extract_pr_comment_variables(payload: Dict[str, Any]) -> Dict[str, str]:
     
     # Extract instruction from comment (remove agent mention prefix)
     instruction = comment_content
-    for mention in [f"@{settings.copilot_agent_username}", f"@<{settings.copilot_agent_username}>"]:
-        instruction = instruction.replace(mention, "").strip()
+    
+    # Build list of all possible mention formats to remove
+    mentions_to_remove = [
+        f"@{settings.copilot_agent_username}",
+        f"@<{settings.copilot_agent_username}>",
+    ]
+    if settings.copilot_agent_user_id:
+        mentions_to_remove.append(f"@<{settings.copilot_agent_user_id}>")
+    
+    # Remove all mention formats (case-insensitive)
+    for mention in mentions_to_remove:
+        # Case-insensitive replacement
+        instruction = instruction.replace(mention, "").replace(mention.lower(), "").replace(mention.upper(), "").strip()
     
     # Get author information
-    author = comment.get("author", {})
     pr_author = pull_request.get("createdBy", {})
+    
+    logger.info(
+        "PR comment from %s on PR #%s: %s",
+        author.get("displayName", "Unknown"),
+        pr_id,
+        instruction[:100] + "..." if len(instruction) > 100 else instruction
+    )
     
     variables = {
         "TRIGGER_TYPE": "pr_comment",
@@ -409,6 +448,12 @@ def _trigger_ado_pipeline(variables: Dict[str, str]) -> Dict[str, Any]:
     )
     
     response = requests.post(trigger_url, json=body, headers=headers, timeout=30)
+    
+    # Log response details before raising exception
+    logger.debug("Response status: %s", response.status_code)
+    if response.status_code >= 400:
+        logger.error("Response body: %s", response.text)
+    
     # Log a curl command for debugging network issues
     curl_body = json.dumps(body, ensure_ascii=False)
     curl_command = (
@@ -444,8 +489,9 @@ def work_item_webhook() -> Any:
     event_type = payload.get("eventType", "")
     
     try:
-        if "pullrequest.comment" in event_type.lower() or "git.pullrequest.comment" in event_type.lower():
-            logger.info("Processing PR comment event")
+        # Check for PR comment event - use exact eventType match
+        if event_type == "ms.vss-code.git-pullrequest-comment-event":
+            logger.info("Processing PR comment event: %s", event_type)
             vars_for_pipeline = _extract_pr_comment_variables(payload)
         elif "workitem" in event_type.lower():
             logger.info("Processing work item event: %s", event_type)

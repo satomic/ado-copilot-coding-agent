@@ -4,7 +4,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # Azure DevOps API base URL (default to Azure DevOps Services)
+# Remove trailing slash if present
 export ADO_ORG_URL="${ADO_ORG_URL:-https://dev.azure.com}"
+ADO_ORG_URL="${ADO_ORG_URL%/}"
 
 require_env() {
   local name="$1"
@@ -23,19 +25,36 @@ ado_api_call() {
   local auth_header
   auth_header="Authorization: Basic $(echo -n ":${ADO_PAT}" | base64)"
   
+  echo "[DEBUG] API Call: $method $url" >&2
+  
+  local response
+  local http_code
+  
   if [ -n "$data" ]; then
-    curl --silent --show-error --fail \
+    response=$(curl --silent --show-error --write-out "\n%{http_code}" \
       --request "$method" \
       --header "$auth_header" \
       --header "Content-Type: application/json" \
       --data "$data" \
-      "$url"
+      "$url")
   else
-    curl --silent --show-error --fail \
+    response=$(curl --silent --show-error --write-out "\n%{http_code}" \
       --request "$method" \
       --header "$auth_header" \
       --header "Content-Type: application/json" \
-      "$url"
+      "$url")
+  fi
+  
+  http_code=$(echo "$response" | tail -n1)
+  body=$(echo "$response" | sed '$d')
+  
+  if [[ "$http_code" -ge 200 && "$http_code" -lt 300 ]]; then
+    echo "$body"
+    return 0
+  else
+    echo "[ERROR] API call failed with HTTP $http_code" >&2
+    echo "[ERROR] Response: $body" >&2
+    return 1
   fi
 }
 

@@ -56,7 +56,7 @@ if [ -n "${BUILD_BUILDID:-}" ]; then
   # Construct pipeline URL from ADO_ORG_URL and TARGET_PROJECT_NAME
   PIPELINE_URL="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_build/results?buildId=${BUILD_BUILDID}"
   PR_DESC="${PR_DESC}
-- 🔗 Copilot Coding Session: ${PIPELINE_URL}"
+- Copilot Coding Session: ${PIPELINE_URL}"
 fi
 
 PR_TITLE="Copilot Generated PR for work item #${TARGET_WORK_ITEM_ID:-unknown}"

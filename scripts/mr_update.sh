@@ -51,7 +51,7 @@ NOTE_BODY="👀 Got it! Copilot Coding task 🚀 started at $(date -Iseconds)."
 if [ -n "${BUILD_BUILDID:-}" ]; then
   # Construct pipeline URL from ADO_ORG_URL and TARGET_PROJECT_NAME
   PIPELINE_URL="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_build/results?buildId=${BUILD_BUILDID}"
-  NOTE_BODY="${NOTE_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
+  NOTE_BODY="${NOTE_BODY}<br/><br/><a href=\"${PIPELINE_URL}\">Copilot Coding Session</a>"
   echo "[DEBUG] Built pipeline URL: ${PIPELINE_URL}"
 fi
 
@@ -430,7 +430,7 @@ Generate the summary now."
   if [ -n "${BUILD_BUILDID:-}" ]; then
     # Construct pipeline URL from ADO_ORG_URL and TARGET_PROJECT_NAME
     PIPELINE_URL="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_build/results?buildId=${BUILD_BUILDID}"
-    COMPLETION_BODY="${COMPLETION_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
+    COMPLETION_BODY="${COMPLETION_BODY}<br/><br/><a href=\"${PIPELINE_URL}\">Copilot Coding Session</a>"
   fi
   
   if ! post_pr_comment "${TARGET_PR_ID}" "${COMPLETION_BODY}" > /dev/null 2>&1; then
@@ -451,7 +451,7 @@ else
   if [ -n "${BUILD_BUILDID:-}" ]; then
     # Construct pipeline URL from ADO_ORG_URL and TARGET_PROJECT_NAME
     PIPELINE_URL="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_build/results?buildId=${BUILD_BUILDID}"
-    NO_CHANGE_BODY="${NO_CHANGE_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
+    NO_CHANGE_BODY="${NO_CHANGE_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">Copilot Coding Session</a>"
   fi
   
   if ! post_pr_comment "${TARGET_PR_ID}" "${NO_CHANGE_BODY}" > /dev/null 2>&1; then

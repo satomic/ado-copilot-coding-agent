@@ -48,11 +48,9 @@ echo "[INFO] Posting acknowledgment to PR ${TARGET_PR_ID}..."
 
 NOTE_BODY="👀 Got it! Copilot Coding task 🚀 started at $(date -Iseconds)."
 
-if [ -n "${BUILD_BUILDURI:-}" ]; then
-  NOTE_BODY="${NOTE_BODY}<br/><br/>---<br/><a href=\"${BUILD_BUILDURI}\">🔗 Copilot Coding Session</a>"
-  echo "[DEBUG] Using BUILD_BUILDURI for session link"
-elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
-  PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
+if [ -n "${BUILD_BUILDID:-}" ]; then
+  # Construct pipeline URL from ADO_ORG_URL and TARGET_PROJECT_NAME
+  PIPELINE_URL="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_build/results?buildId=${BUILD_BUILDID}"
   NOTE_BODY="${NOTE_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
   echo "[DEBUG] Built pipeline URL: ${PIPELINE_URL}"
 fi
@@ -429,10 +427,9 @@ Generate the summary now."
   
   COMPLETION_BODY="🤖 Copilot Coding completed! ✅<br/><br/><strong>Changes Applied:</strong><br/>${CHANGE_SUMMARY}<br/><br/><strong>Commit:</strong> <code>${COMMIT_MSG}</code>"
 
-  if [ -n "${BUILD_BUILDURI:-}" ]; then
-    COMPLETION_BODY="${COMPLETION_BODY}<br/><br/>---<br/><a href=\"${BUILD_BUILDURI}\">🔗 Copilot Coding Session</a>"
-  elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
-    PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
+  if [ -n "${BUILD_BUILDID:-}" ]; then
+    # Construct pipeline URL from ADO_ORG_URL and TARGET_PROJECT_NAME
+    PIPELINE_URL="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_build/results?buildId=${BUILD_BUILDID}"
     COMPLETION_BODY="${COMPLETION_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
   fi
   
@@ -451,10 +448,9 @@ else
   
   NO_CHANGE_BODY="🤖 Copilot analyzed your request but determined no changes are needed.<br/><br/><strong>Request:</strong> ${PR_COMMENT_INSTRUCTION}"
 
-  if [ -n "${BUILD_BUILDURI:-}" ]; then
-    NO_CHANGE_BODY="${NO_CHANGE_BODY}<br/><br/>---<br/><a href=\"${BUILD_BUILDURI}\">🔗 Copilot Coding Session</a>"
-  elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
-    PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
+  if [ -n "${BUILD_BUILDID:-}" ]; then
+    # Construct pipeline URL from ADO_ORG_URL and TARGET_PROJECT_NAME
+    PIPELINE_URL="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_build/results?buildId=${BUILD_BUILDID}"
     NO_CHANGE_BODY="${NO_CHANGE_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
   fi
   

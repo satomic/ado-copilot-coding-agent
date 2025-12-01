@@ -56,7 +56,7 @@ fi
 
 echo "[INFO] Posting completion comment to work item ${TARGET_WORK_ITEM_ID}..."
 
-COMPLETION_COMMENT="🤖 Copilot Coding completed, the latest TODO has been synced to Pull Request: ${NEW_PR_URL} 👈"
+COMPLETION_COMMENT="🤖 Copilot Coding completed, the latest TODO has been synced to <a href=\"${NEW_PR_URL}\">Pull Request</a> 👈"
 
 if ! post_work_item_comment "${TARGET_WORK_ITEM_ID}" "${COMPLETION_COMMENT}" > /dev/null; then
   echo "[ERROR] Failed to post work item comment" >&2

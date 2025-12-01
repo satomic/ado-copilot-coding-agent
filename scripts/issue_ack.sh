@@ -29,9 +29,7 @@ NOTE_BODY="👀 Got it! Copilot Coding task 🚀 started at $(date -Iseconds)."
 if [ -n "${BUILD_BUILDID:-}" ]; then
   # Construct pipeline URL from ADO_ORG_URL and TARGET_PROJECT_NAME
   PIPELINE_URL="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_build/results?buildId=${BUILD_BUILDID}"
-  NOTE_BODY="${NOTE_BODY}
-  <br><br>
-  🔗 Copilot Coding Session: ${PIPELINE_URL}"
+  NOTE_BODY="${NOTE_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
 fi
 
 if ! post_work_item_comment "${TARGET_WORK_ITEM_ID}" "${NOTE_BODY}" > /dev/null; then

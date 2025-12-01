@@ -54,11 +54,11 @@ ${TODO_BODY}
 
 if [ -n "${BUILD_BUILDURI:-}" ]; then
   PR_DESC="${PR_DESC}
-- [🔗 Copilot Coding Session](${BUILD_BUILDURI})"
+- 🔗 Copilot Coding Session: ${BUILD_BUILDURI}"
 elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
   PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
   PR_DESC="${PR_DESC}
-- [🔗 Copilot Coding Session](${PIPELINE_URL})"
+- 🔗 Copilot Coding Session: ${PIPELINE_URL}"
 fi
 
 PR_TITLE="Copilot Generated PR for work item #${TARGET_WORK_ITEM_ID:-unknown}"

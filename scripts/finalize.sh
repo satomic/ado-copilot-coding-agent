@@ -32,11 +32,11 @@ ${TODO_BODY}
 
 if [ -n "${BUILD_BUILDURI:-}" ]; then
   PR_DESC="${PR_DESC}
-- [🔗 Copilot Coding Session](${BUILD_BUILDURI})"
+- 🔗 Copilot Coding Session: ${BUILD_BUILDURI}"
 elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
   PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
   PR_DESC="${PR_DESC}
-- [🔗 Copilot Coding Session](${PIPELINE_URL})"
+- 🔗 Copilot Coding Session: ${PIPELINE_URL}"
 fi
 
 echo "[INFO] Updating PR ${NEW_PR_ID} description..."
@@ -58,7 +58,7 @@ fi
 
 echo "[INFO] Posting completion comment to work item ${TARGET_WORK_ITEM_ID}..."
 
-COMPLETION_COMMENT="🤖 Copilot Coding completed, the latest TODO has been synced to PR: ${NEW_PR_URL} 👈"
+COMPLETION_COMMENT="🤖 Copilot Coding completed, the latest TODO has been synced to [Pull Request](${NEW_PR_URL}) 👈"
 
 if ! post_work_item_comment "${TARGET_WORK_ITEM_ID}" "${COMPLETION_COMMENT}" > /dev/null; then
   echo "[ERROR] Failed to post work item comment" >&2

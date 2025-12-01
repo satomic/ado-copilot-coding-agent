@@ -27,10 +27,14 @@ fi
 NOTE_BODY="👀 Got it! Copilot Coding task 🚀 started at $(date -Iseconds)."
 
 if [ -n "${BUILD_BUILDURI:-}" ]; then
-  NOTE_BODY="${NOTE_BODY}<br/><br/>---<br/><a href=\"${BUILD_BUILDURI}\">🔗 Copilot Coding Session</a>"
+  NOTE_BODY="${NOTE_BODY}
+  
+  🔗 Copilot Coding Session: ${BUILD_BUILDURI}"
 elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
   PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
-  NOTE_BODY="${NOTE_BODY}<br/><br/>---<br/><a href=\"${PIPELINE_URL}\">🔗 Copilot Coding Session</a>"
+  NOTE_BODY="${NOTE_BODY}
+  
+  🔗 Copilot Coding Session: ${PIPELINE_URL}"
 fi
 
 if ! post_work_item_comment "${TARGET_WORK_ITEM_ID}" "${NOTE_BODY}" > /dev/null; then

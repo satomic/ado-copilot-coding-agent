@@ -26,14 +26,11 @@ fi
 # Build the note body with pipeline link if available
 NOTE_BODY="👀 Got it! Copilot Coding task 🚀 started at $(date -Iseconds)."
 
-if [ -n "${BUILD_BUILDURI:-}" ]; then
+if [ -n "${BUILD_BUILDID:-}" ]; then
+  # Construct pipeline URL from ADO_ORG_URL and TARGET_PROJECT_NAME
+  PIPELINE_URL="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_build/results?buildId=${BUILD_BUILDID}"
   NOTE_BODY="${NOTE_BODY}
-  
-  🔗 Copilot Coding Session: ${BUILD_BUILDURI}"
-elif [ -n "${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI:-}" ] && [ -n "${SYSTEM_TEAMPROJECT:-}" ] && [ -n "${BUILD_BUILDID:-}" ]; then
-  PIPELINE_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}${SYSTEM_TEAMPROJECT}/_build/results?buildId=${BUILD_BUILDID}"
-  NOTE_BODY="${NOTE_BODY}
-  
+  <br><br>
   🔗 Copilot Coding Session: ${PIPELINE_URL}"
 fi
 

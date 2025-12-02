@@ -27,17 +27,19 @@ graph TB
         F -->|启动 Pipeline| G[Azure Pipeline]
         G -->|Work Item Job| H[Work Item 工作流 Job]
         G -->|PR Comment Job| I[PR Comment 工作流 Job]
-        H -->|7 个 Tasks: ack → plan → create_pr → implement → finalize| J[Copilot CLI]
-        I -->|1 个 Task: 处理评论| J
-        J -->|生成代码| K[Git 提交和推送]
+        G -->|PR Code Review Job| J[PR Code Review 工作流 Job]
+        H -->|7 个 Tasks: ack → plan → create_pr → implement → finalize| K[Copilot CLI]
+        I -->|1 个 Task: 处理评论| K
+        J -->|1 个 Task: 代码审查| K
+        K -->|生成代码| L[Git 提交和推送]
     end
     
-    K -->|更新| A
-    J -->|发布评论| A
+    L -->|更新| A
+    K -->|发布评论| A
     
     style D fill:#e1f5ff
     style G fill:#fff4e1
-    style J fill:#e8f5e9
+    style K fill:#e8f5e9
 ```
 
 ### 系统组件
@@ -60,6 +62,13 @@ Work Item 分配给 Copilot → Service Hook → 触发 Pipeline →
 在 PR 中评论 @copilot-agent → Service Hook → 触发 Pipeline → 
 确认 → 实现变更 → 推送到源分支 → 
 发布总结评论
+```
+
+**PR Code Review 工作流**（代码审查）：
+```
+PR 中指定 Copilot 为 Reviewer → Service Hook → 触发 Pipeline → 
+确认 → 克隆仓库 → 分析代码变更 → 
+生成审查报告 → 发布审查评论
 ```
 
 ## 📋 前提条件
@@ -236,7 +245,15 @@ Work Item 分配给 Copilot → Service Hook → 触发 Pipeline →
    - URL：`http://your-server-ip:8080/webhook`
    - 点击 **Finish**
 
-4. **测试 Service Hook**
+4. **创建 Pull Request Updated Hook（用于 Reviewer 审查）**
+   - 点击 **+** 创建订阅
+   - 选择 **Web Hooks**
+   - 触发器：**Pull request updated**
+   - URL：`http://your-server-ip:8080/webhook`
+   - 点击 **Finish**
+   - 说明：当 Copilot 用户被添加为 PR Reviewer 时触发代码审查
+
+5. **测试 Service Hook**
    - 点击 **Test** 发送测试事件
    - 检查 webhook 服务日志是否成功接收
    - 验证 HTTP 200/202 响应
@@ -254,7 +271,13 @@ Work Item 分配给 Copilot → Service Hook → 触发 Pipeline →
    - 评论：`@copilot-agent add a hello world function`
    - 验证 pipeline 执行和代码变更
 
-3. **检查日志**
+3. **测试 PR Code Review**
+   - 在应用仓库中创建测试 PR
+   - 在 PR 的 Reviewers 列表中添加 Copilot 用户
+   - 观察 Copilot 代码智能体仓库中的 Azure Pipeline 触发
+   - 验证代码审查评论发布到 PR
+
+4. **检查日志**
    ```bash
    # Webhook 服务日志
    docker logs -f ado-copilot-coding-agent-hook
@@ -355,6 +378,64 @@ Webhook 服务会自动处理 Pull Request 评论事件（`ms.vss-code.git-pullr
 - Copilot 的回复评论会被自动忽略
 - 等待当前任务完成后再发出下一条指令
 - 所有评论和操作都会记录在 Pipeline 日志中
+
+### 开发者：使用 PR Reviewer 功能进行代码审查
+
+**PR Reviewer 自动审查逻辑**：
+
+当 Copilot 用户被添加为 Pull Request 的 Reviewer 时，系统会自动触发代码审查流程：
+
+1. **自动触发**：
+   - 在 PR 页面将 Copilot 用户添加到 Reviewers 列表
+   - Webhook 服务会检测到 reviewer 变更事件
+   - 自动触发 Azure Pipeline 的 PR Code Review 工作流
+
+2. **审查过程**：
+   - Pipeline 会发布确认评论
+   - 克隆仓库并获取 PR 的代码变更
+   - 使用 Copilot CLI 分析代码差异
+   - 生成全面的代码审查报告
+
+3. **审查内容**：
+   Copilot 会关注以下方面：
+   - **代码质量**：检查代码异味、反模式和最佳实践
+   - **安全性**：识别潜在的安全漏洞
+   - **性能**：查找性能问题或低效率
+   - **测试**：评估变更是否可测试以及是否需要测试
+   - **文档**：检查代码是否有良好的文档
+   - **风格**：验证是否符合编码标准
+
+4. **审查报告格式**：
+   生成的审查报告包含以下部分：
+   - 📋 **总结**：变更的简要概述
+   - ✅ **优点**：做得好的地方
+   - ⚠️ **发现的问题**：按严重程度列出问题（Critical/Major/Minor）
+   - 💡 **建议**：改进建议
+   - 🧪 **测试建议**：应该测试的内容
+
+**使用示例**：
+
+1. **在 PR 页面**：
+   - 创建或打开一个 Pull Request
+   - 点击 **Reviewers** 区域
+   - 搜索并添加 "Copilot" 用户为 Reviewer
+
+2. **Copilot 将会**：
+   - 发布 "👀 Copilot Code Review started..." 确认评论
+   - 分析 PR 中的所有代码变更
+   - 生成详细的审查报告
+   - 将审查报告作为评论发布到 PR
+
+3. **查看审查结果**：
+   - 在 PR 的评论中查看 Copilot 的审查报告
+   - 根据建议进行代码改进
+   - 可以通过 Pipeline 链接查看完整的审查日志
+
+**注意事项**：
+- 每个 PR 只需添加一次 Reviewer 即可触发审查
+- 审查报告会自动发布为 PR 评论
+- 如果需要重新审查，可以移除 Copilot 后重新添加为 Reviewer
+- 审查过程不会修改代码，只提供审查意见
 
 ### 最佳实践
 

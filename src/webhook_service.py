@@ -178,6 +178,97 @@ def _validate_webhook() -> bool:
     return False
 
 
+def _extract_pr_reviewer_variables(payload: Dict[str, Any]) -> Dict[str, str]:
+    """Extract variables from PR reviewer added event for pipeline.
+    
+    Raises:
+        ValueError: If required fields are missing or copilot-agent not added as reviewer.
+    """
+    resource = payload.get("resource", {})
+    pull_request = resource.get("pullRequest", {})
+    pr_id = pull_request.get("pullRequestId", "")
+    
+    # Check if the event is about reviewer added/removed
+    reviewers = resource.get("reviewers", [])
+    if not reviewers:
+        raise ValueError("No reviewers found in the event")
+    
+    # Check if Copilot agent was added as a reviewer
+    copilot_added = False
+    for reviewer in reviewers:
+        unique_name = reviewer.get("uniqueName", "").lower()
+        reviewer_id = reviewer.get("id", "").lower()
+        
+        # Check if copilot agent was added (not removed)
+        vote = reviewer.get("vote", 0)  # 0 = no vote (just added), -10 = rejected, 10 = approved
+        
+        copilot_username_lower = settings.copilot_agent_username.lower()
+        copilot_user_id_lower = settings.copilot_agent_user_id.lower()
+        
+        # Match by username or user ID
+        is_copilot = (copilot_username_lower in unique_name) or (copilot_user_id_lower and reviewer_id == copilot_user_id_lower)
+        
+        if is_copilot and vote == 0:
+            copilot_added = True
+            break
+    
+    if not copilot_added:
+        raise ValueError(f"{settings.copilot_agent_username} not added as reviewer")
+    
+    # Check deduplication
+    event_key = f"pr_reviewer:{pr_id}"
+    if _mark_event_processed(event_key):
+        raise ValueError(f"PR #{pr_id} reviewer event already processed, ignoring duplicate")
+    
+    repository = pull_request.get("repository", {})
+    source_branch = pull_request.get("sourceRefName", "").replace("refs/heads/", "")
+    target_branch = pull_request.get("targetRefName", "").replace("refs/heads/", "")
+    
+    repo_url = repository.get("remoteUrl", "")
+    project_name = repository.get("project", {}).get("name", "")
+    repo_name = repository.get("name", "")
+    
+    pr_author = pull_request.get("createdBy", {})
+    
+    logger.info(
+        "Copilot added as reviewer to PR #%s in %s/%s",
+        pr_id,
+        project_name,
+        repo_name
+    )
+    
+    variables = {
+        "TRIGGER_TYPE": "pr_code_review",
+        "TARGET_REPO_URL": repo_url,
+        "TARGET_BRANCH": target_branch,
+        "SOURCE_BRANCH": source_branch,
+        "NEW_BRANCH_NAME": source_branch,
+        "TARGET_PROJECT_NAME": project_name,
+        "TARGET_REPO_NAME": repo_name,
+        "TARGET_PR_ID": str(pr_id),
+        "PR_TITLE": pull_request.get("title", ""),
+        "PR_URL": f"{settings.target_repo_org_url}/{project_name}/_git/{repo_name}/pullrequest/{pr_id}",
+        "PR_AUTHOR_ID": str(pr_author.get("id", "")),
+        "PR_AUTHOR_NAME": pr_author.get("displayName", ""),
+        "COPILOT_AGENT_USERNAME": settings.copilot_agent_username,
+        "COPILOT_AGENT_COMMIT_EMAIL": settings.copilot_agent_commit_email,
+    }
+    
+    missing = [k for k in ("TARGET_REPO_URL", "SOURCE_BRANCH", "TARGET_PR_ID") if not variables.get(k)]
+    if missing:
+        raise ValueError(f"Missing required PR/project fields: {', '.join(missing)}")
+    
+    logger.debug(
+        "Extracted PR reviewer vars project=%s source_branch=%s target_branch=%s pr_id=%s",
+        variables["TARGET_PROJECT_NAME"],
+        variables["SOURCE_BRANCH"],
+        variables["TARGET_BRANCH"],
+        variables["TARGET_PR_ID"],
+    )
+    
+    return variables
+
+
 def _extract_pr_comment_variables(payload: Dict[str, Any]) -> Dict[str, str]:
     """Extract variables from PR comment event for pipeline.
     
@@ -523,8 +614,23 @@ def work_item_webhook() -> Any:
     event_type = payload.get("eventType", "")
     
     try:
+        # Check for PR reviewer event - handle both reviewer added and updated
+        if event_type in ("git.pullrequest.updated", "ms.vss-code.git-pullrequest-updated"):
+            # Check if this is a reviewer change event
+            resource = payload.get("resource", {})
+            if resource.get("reviewers"):
+                logger.info("Processing PR reviewer event: %s", event_type)
+                try:
+                    vars_for_pipeline = _extract_pr_reviewer_variables(payload)
+                except ValueError as exc:
+                    # Not a copilot reviewer event, check for other PR events
+                    logger.debug("Not a copilot reviewer event: %s", exc)
+                    return jsonify({"status": "ignored", "reason": str(exc)}), 202
+            else:
+                logger.debug("PR updated event without reviewer changes, ignoring")
+                return jsonify({"status": "ignored", "reason": "PR updated without reviewer changes"}), 202
         # Check for PR comment event - use exact eventType match
-        if event_type == "ms.vss-code.git-pullrequest-comment-event":
+        elif event_type == "ms.vss-code.git-pullrequest-comment-event":
             logger.info("Processing PR comment event: %s", event_type)
             vars_for_pipeline = _extract_pr_comment_variables(payload)
         elif "workitem" in event_type.lower():

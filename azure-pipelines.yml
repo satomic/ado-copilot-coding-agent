@@ -12,6 +12,7 @@ parameters:
     values:
       - work_item_assigned
       - pr_comment
+      - pr_code_review
   - name: ORIGINAL_NEEDS
     type: string
     default: ''
@@ -301,4 +302,49 @@ jobs:
         inputs:
           targetPath: 'repo-b'
           artifact: 'pr-update'
+          publishLocation: 'pipeline'
+
+  # ===========================================
+  # PR Code Review Workflow
+  # ===========================================
+  - job: PRCodeReviewWorkflow
+    displayName: 'PR Code Review Workflow'
+    condition: eq(variables['TRIGGER_TYPE'], 'pr_code_review')
+    pool:
+      name: copilot-coding-agent-runner
+      demands:
+        - agent.name -equals coding-agent
+    container:
+      image: satomic/copilot-cli:latest
+      options: --user 0:0
+    steps:
+      - checkout: self
+
+      # Perform PR code review with Copilot
+      - task: Bash@3
+        displayName: '1. Perform code review with Copilot'
+        env:
+          GITHUB_TOKEN: $(GITHUB_TOKEN)
+          ADO_PAT: $(ADO_PAT)
+          ADO_ORG_URL: $(ADO_ORG_URL)
+          TARGET_REPO_URL: $(TARGET_REPO_URL)
+          TARGET_BRANCH: $(TARGET_BRANCH)
+          SOURCE_BRANCH: $(SOURCE_BRANCH)
+          TARGET_PR_ID: $(TARGET_PR_ID)
+          TARGET_PROJECT_NAME: $(TARGET_PROJECT_NAME)
+          TARGET_REPO_NAME: $(TARGET_REPO_NAME)
+          PR_TITLE: $(PR_TITLE)
+          COPILOT_AGENT_USERNAME: $(COPILOT_AGENT_USERNAME)
+          COPILOT_AGENT_COMMIT_EMAIL: $(COPILOT_AGENT_COMMIT_EMAIL)
+        inputs:
+          targetType: 'filePath'
+          filePath: 'scripts/pr_code_review.sh'
+
+      # Publish artifacts
+      - task: PublishPipelineArtifact@1
+        displayName: 'Publish code review artifacts'
+        condition: always()
+        inputs:
+          targetPath: '$(System.DefaultWorkingDirectory)'
+          artifact: 'pr-code-review'
           publishLocation: 'pipeline'

@@ -221,6 +221,7 @@ jobs:
       # Step 6: Implement Tasks
       - task: Bash@3
         displayName: '6. Implement tasks with Copilot'
+        condition: and(succeeded(), ne(variables['PR_ALREADY_EXISTS'], 'true'))
         env:
           GITHUB_TOKEN: $(GITHUB_TOKEN)
           ADO_PAT: $(ADO_PAT)
@@ -236,6 +237,7 @@ jobs:
       # Step 7: Finalize - Update PR and Work Item
       - task: Bash@3
         displayName: '7. Finalize - Update PR and Work Item'
+        condition: and(succeeded(), ne(variables['PR_ALREADY_EXISTS'], 'true'))
         env:
           ADO_PAT: $(ADO_PAT)
           ADO_ORG_URL: $(ADO_ORG_URL)

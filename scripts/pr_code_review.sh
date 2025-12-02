@@ -52,7 +52,7 @@ NOTE_BODY="👀 Copilot Code Review started at $(date -Iseconds)..."
 if [ -n "${BUILD_BUILDID:-}" ]; then
   # Construct pipeline URL from ADO_ORG_URL and TARGET_PROJECT_NAME
   PIPELINE_URL="${ADO_ORG_URL}/${TARGET_PROJECT_NAME}/_build/results?buildId=${BUILD_BUILDID}"
-  NOTE_BODY="${NOTE_BODY}<br/><br/><a href=\"${PIPELINE_URL}\">View Pipeline Run</a>"
+  NOTE_BODY="${NOTE_BODY}<br/><br/><a href=\"${PIPELINE_URL}\">Copilot Review Session</a>"
   echo "[DEBUG] Built pipeline URL: ${PIPELINE_URL}"
 fi
 
@@ -249,7 +249,7 @@ if [ -n "${BUILD_BUILDID:-}" ]; then
 
 ---
 
-<a href=\"${PIPELINE_URL}\">View Full Pipeline Run</a>"
+<a href=\"${PIPELINE_URL}\">Copilot Review Session</a>"
 fi
 
 # Escape special characters for JSON

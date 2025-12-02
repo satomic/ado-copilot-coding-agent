@@ -185,8 +185,9 @@ def _extract_pr_reviewer_variables(payload: Dict[str, Any]) -> Dict[str, str]:
         ValueError: If required fields are missing or copilot-agent not added as reviewer.
     """
     resource = payload.get("resource", {})
-    pull_request = resource.get("pullRequest", {})
-    pr_id = pull_request.get("pullRequestId", "")
+    
+    # In PR reviewer events, the PR info is directly in resource, not in resource.pullRequest
+    pr_id = resource.get("pullRequestId", "")
     
     # Check if the event is about reviewer added/removed
     reviewers = resource.get("reviewers", [])
@@ -220,15 +221,16 @@ def _extract_pr_reviewer_variables(payload: Dict[str, Any]) -> Dict[str, str]:
     if _mark_event_processed(event_key):
         raise ValueError(f"PR #{pr_id} reviewer event already processed, ignoring duplicate")
     
-    repository = pull_request.get("repository", {})
-    source_branch = pull_request.get("sourceRefName", "").replace("refs/heads/", "")
-    target_branch = pull_request.get("targetRefName", "").replace("refs/heads/", "")
+    # Get repository and PR info directly from resource
+    repository = resource.get("repository", {})
+    source_branch = resource.get("sourceRefName", "").replace("refs/heads/", "")
+    target_branch = resource.get("targetRefName", "").replace("refs/heads/", "")
     
     repo_url = repository.get("remoteUrl", "")
     project_name = repository.get("project", {}).get("name", "")
     repo_name = repository.get("name", "")
     
-    pr_author = pull_request.get("createdBy", {})
+    pr_author = resource.get("createdBy", {})
     
     logger.info(
         "Copilot added as reviewer to PR #%s in %s/%s",
@@ -246,7 +248,7 @@ def _extract_pr_reviewer_variables(payload: Dict[str, Any]) -> Dict[str, str]:
         "TARGET_PROJECT_NAME": project_name,
         "TARGET_REPO_NAME": repo_name,
         "TARGET_PR_ID": str(pr_id),
-        "PR_TITLE": pull_request.get("title", ""),
+        "PR_TITLE": resource.get("title", ""),
         "PR_URL": f"{settings.target_repo_org_url}/{project_name}/_git/{repo_name}/pullrequest/{pr_id}",
         "PR_AUTHOR_ID": str(pr_author.get("id", "")),
         "PR_AUTHOR_NAME": pr_author.get("displayName", ""),

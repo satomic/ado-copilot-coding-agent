@@ -178,6 +178,101 @@ def _validate_webhook() -> bool:
     return False
 
 
+def _resolve_git_ref_to_repo_info(git_ref_url: str) -> Dict[str, str]:
+    """Resolve Azure DevOps Git Ref URL to repository name and branch.
+    
+    The Git Ref URL from work item relations looks like:
+    vstfs:///Git/Ref/{projectId}/{repoId}/GB{branchName}
+    
+    This function calls Azure DevOps API to get the actual repository details.
+    
+    Args:
+        git_ref_url: The vstfs Git Ref URL from work item relation.
+    
+    Returns:
+        Dictionary with 'repo_name', 'branch_name', 'project_name', and 'repo_url' keys.
+    
+    Raises:
+        ValueError: If the URL format is invalid or API call fails.
+    """
+    # Parse the vstfs URL format: vstfs:///Git/Ref/{projectId}/{repoId}/GB{branchName}
+    if not git_ref_url.startswith("vstfs:///Git/Ref/"):
+        raise ValueError(f"Invalid Git Ref URL format: {git_ref_url}")
+    
+    # Extract components from URL
+    # Example: vstfs:///Git/Ref/5f1340e4-4ead-4d08-8846-6417a8c4050b%2F5bf16e30-9fb4-45a3-a103-10a8f930c66c%2FGBmain
+    # After removing prefix: 5f1340e4-4ead-4d08-8846-6417a8c4050b%2F5bf16e30-9fb4-45a3-a103-10a8f930c66c%2FGBmain
+    path_part = git_ref_url.replace("vstfs:///Git/Ref/", "")
+    
+    # URL decode the path (convert %2F to /)
+    import urllib.parse
+    path_part = urllib.parse.unquote(path_part)
+    
+    # Split by / to get projectId, repoId, and branch reference
+    parts = path_part.split("/")
+    if len(parts) < 3:
+        raise ValueError(f"Invalid Git Ref URL structure: {git_ref_url}")
+    
+    project_id = parts[0]
+    repo_id = parts[1]
+    branch_ref = parts[2]
+    
+    # Extract branch name from GB prefix (GB stands for Git Branch)
+    if not branch_ref.startswith("GB"):
+        raise ValueError(f"Invalid branch reference format: {branch_ref}")
+    branch_name = branch_ref[2:]  # Remove "GB" prefix
+    
+    logger.debug(
+        "Parsed Git Ref URL: project_id=%s repo_id=%s branch=%s",
+        project_id,
+        repo_id,
+        branch_name
+    )
+    
+    # Call Azure DevOps API to get repository details
+    # GET https://dev.azure.com/{organization}/{project}/_apis/git/repositories/{repositoryId}?api-version=7.1
+    api_url = f"{settings.ado_org_url}/{project_id}/_apis/git/repositories/{repo_id}?api-version=7.1"
+    
+    # Create Basic Auth header
+    auth_string = f":{settings.ado_pat}"
+    auth_bytes = base64.b64encode(auth_string.encode()).decode()
+    
+    headers = {
+        "Authorization": f"Basic {auth_bytes}"
+    }
+    
+    logger.debug("Fetching repository details from: %s", api_url)
+    
+    try:
+        response = requests.get(api_url, headers=headers, timeout=10)
+        response.raise_for_status()
+        repo_data = response.json()
+        
+        repo_name = repo_data.get("name", "")
+        project_name = repo_data.get("project", {}).get("name", "")
+        repo_url = repo_data.get("remoteUrl", "")
+        
+        if not repo_name or not project_name:
+            raise ValueError(f"Missing repository name or project name in API response: {repo_data}")
+        
+        logger.info(
+            "Resolved Git Ref to: project=%s repo=%s branch=%s",
+            project_name,
+            repo_name,
+            branch_name
+        )
+        
+        return {
+            "repo_name": repo_name,
+            "branch_name": branch_name,
+            "project_name": project_name,
+            "repo_url": repo_url
+        }
+    except requests.RequestException as exc:
+        logger.error("Failed to resolve Git Ref URL %s: %s", git_ref_url, exc)
+        raise ValueError(f"Failed to resolve Git Ref URL: {exc}")
+
+
 def _extract_pr_reviewer_variables(payload: Dict[str, Any]) -> Dict[str, str]:
     """Extract variables from PR reviewer added event for pipeline.
     
@@ -472,24 +567,59 @@ def _extract_work_item_variables(payload: Dict[str, Any]) -> Dict[str, str]:
         project_name = project_container.get("name", "") or project_container.get("id", "")
     
     # Get target branch from work item fields or use default
+    # Note: The branch from the Branch link will override this if available
     target_branch = work_item_fields.get("Custom.TargetBranch", "") or settings.default_target_branch
     
-    # Extract repository name from System.Tags (format: "repo:repo-name")
-    tags = work_item_fields.get("System.Tags", "")
+    # Extract repository and branch info from Branch link in relations
     target_repo_name = ""
-    if tags:
-        for tag in tags.split(";"):
-            tag = tag.strip()
-            if tag.lower().startswith("repo:"):
-                target_repo_name = tag[5:].strip()
-                break
-    
-    # Build repository URL from org URL, project name, and repo name
-    # Format: https://dev.azure.com/{org}/{project}/_git/{repo}
     target_repo_url = ""
-    if target_repo_name and project_name:
-        target_repo_url = f"{settings.ado_org_url}/{project_name}/_git/{target_repo_name}"
-        logger.debug("Constructed target repo URL from tags: %s", target_repo_url)
+    branch_from_link = ""
+    
+    # Get relations from revision (preferred) or resource
+    relations = revision.get("relations", []) if revision else resource.get("relations", [])
+    
+    if relations:
+        # Look for Branch ArtifactLink
+        for relation in relations:
+            if relation.get("rel") == "ArtifactLink" and relation.get("attributes", {}).get("name") == "Branch":
+                git_ref_url = relation.get("url", "")
+                if git_ref_url:
+                    try:
+                        repo_info = _resolve_git_ref_to_repo_info(git_ref_url)
+                        target_repo_name = repo_info["repo_name"]
+                        target_repo_url = repo_info["repo_url"]
+                        branch_from_link = repo_info["branch_name"]
+                        project_name = repo_info["project_name"]  # Update project name from API
+                        logger.info(
+                            "Found Branch link: repo=%s branch=%s project=%s",
+                            target_repo_name,
+                            branch_from_link,
+                            project_name
+                        )
+                        break
+                    except ValueError as exc:
+                        logger.warning("Failed to resolve Branch link: %s", exc)
+    
+    # Use branch from link if available, otherwise use default/custom field
+    if branch_from_link:
+        target_branch = branch_from_link
+    
+    # Fallback: Extract repository name from System.Tags (format: "repo:repo-name") if Branch link not found
+    if not target_repo_name:
+        logger.warning("No Branch link found in work item relations, falling back to System.Tags")
+        tags = work_item_fields.get("System.Tags", "")
+        if tags:
+            for tag in tags.split(";"):
+                tag = tag.strip()
+                if tag.lower().startswith("repo:"):
+                    target_repo_name = tag[5:].strip()
+                    break
+        
+        # Build repository URL from org URL, project name, and repo name
+        # Format: https://dev.azure.com/{org}/{project}/_git/{repo}
+        if target_repo_name and project_name:
+            target_repo_url = f"{settings.ado_org_url}/{project_name}/_git/{target_repo_name}"
+            logger.debug("Constructed target repo URL from tags: %s", target_repo_url)
     
     variables = {
         "TRIGGER_TYPE": "work_item_assigned",

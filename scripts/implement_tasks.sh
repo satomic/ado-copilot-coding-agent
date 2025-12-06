@@ -18,13 +18,30 @@ if ! command -v copilot >/dev/null; then
 fi
 
 echo "[INFO] Cloning target repository..."
+echo "[DEBUG] TARGET_REPO_URL: ${TARGET_REPO_URL}"
+
+# Validate TARGET_REPO_URL is not empty
+if [ -z "${TARGET_REPO_URL}" ]; then
+  echo "[ERROR] TARGET_REPO_URL is empty or not set" >&2
+  exit 1
+fi
 
 python3 <<'PY' > authed_repo_url.txt
 import os
+import sys
 from urllib.parse import quote, urlparse, urlunparse
 
-token = os.environ["ADO_PAT"]
-repo = os.environ["TARGET_REPO_URL"]
+token = os.environ.get("ADO_PAT", "")
+repo = os.environ.get("TARGET_REPO_URL", "")
+
+# Validate inputs
+if not token:
+    print("[ERROR] ADO_PAT is empty", file=sys.stderr)
+    sys.exit(1)
+if not repo:
+    print("[ERROR] TARGET_REPO_URL is empty", file=sys.stderr)
+    sys.exit(1)
+
 parsed = urlparse(repo)
 # Azure DevOps uses PAT as password with empty username or any username
 netloc = f"pat:{quote(token, safe='')}@{parsed.netloc}"
@@ -32,14 +49,46 @@ authed = urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.q
 print(authed)
 PY
 
-AUTHED_URL="$(cat authed_repo_url.txt)"
-rm -rf repo-b
-GIT_TERMINAL_PROMPT=0 git clone "${AUTHED_URL}" repo-b >/dev/null 2>&1
-
-if [ ! -d repo-b ]; then
-  echo "[ERROR] Failed to clone repository" >&2
+if [ $? -ne 0 ]; then
+  echo "[ERROR] Failed to construct authenticated URL" >&2
   exit 1
 fi
+
+AUTHED_URL="$(cat authed_repo_url.txt)"
+rm -f authed_repo_url.txt
+
+# Validate AUTHED_URL was generated
+if [ -z "${AUTHED_URL}" ]; then
+  echo "[ERROR] Failed to generate authenticated URL" >&2
+  exit 1
+fi
+
+echo "[DEBUG] Attempting to clone repository..."
+rm -rf repo-b
+
+# Clone with error output captured
+if ! GIT_TERMINAL_PROMPT=0 git clone "${AUTHED_URL}" repo-b 2>&1 | tee clone_output.log; then
+  echo "[ERROR] Git clone failed with exit code $?" >&2
+  echo "[ERROR] Clone output:" >&2
+  cat clone_output.log >&2
+  echo "[DEBUG] Possible causes:" >&2
+  echo "  1. Invalid or expired ADO_PAT token" >&2
+  echo "  2. PAT token lacks 'Code (Read)' permission" >&2
+  echo "  3. TARGET_REPO_URL is incorrect or inaccessible" >&2
+  echo "  4. Repository does not exist" >&2
+  echo "  5. Network connectivity issues" >&2
+  rm -f clone_output.log
+  exit 1
+fi
+
+rm -f clone_output.log
+
+if [ ! -d repo-b ]; then
+  echo "[ERROR] Failed to clone repository - repo-b directory not created" >&2
+  exit 1
+fi
+
+echo "[INFO] Repository cloned successfully"
 
 cd repo-b
 

@@ -2,7 +2,7 @@
 
 中文 | [English](./README.md)
 
-一个由 GitHub Copilot CLI 和 Azure Pipelines 驱动的全自动代码智能体。该系统通过 Work Item 分配和 Pull Request 评论实现自主代码实现。
+一个由 GitHub Copilot CLI 和 Azure Pipelines 驱动的全自动代码智能体。该系统通过 Work Item 分配和 Pull Request 评论与指定审查人实现自主代码实现和代码审查。
 
 ## Demo 演示
 
@@ -75,7 +75,7 @@ PR 中指定 Copilot 为 Reviewer → Service Hook → 触发 Pipeline →
 
 ### 必需工具
 - **Azure DevOps 组织和项目**（具有 API 访问权限）
-- **Azure Pipelines Agent**（用于 CI/CD 执行）
+- **Azure Pipelines**（用于 CI/CD 执行）
 - **GitHub Copilot CLI** 访问权限和订阅
 - **Docker**（可选，用于在容器中运行 webhook 服务）
 
@@ -94,14 +94,17 @@ PR 中指定 Copilot 为 Reviewer → Service Hook → 触发 Pipeline →
 
 1. 创建一个名为 "Copilot" 或类似名称的新 Azure DevOps 账号
 2. 为此账号生成个人访问令牌 (PAT)：
-   - 前往 **User Settings** → **Personal Access Tokens**
+   - 前往 **User Security** → **Personal Access Tokens**
    - 点击 **New Token**
+     ![pat-create-1](images/pat-create-1.png)
    - 令牌名称：`copilot-automation`
    - 作用域：
      - `Code (Read & Write)`
      - `Work Items (Read & Write)`  
      - `Build (Read & Execute)`
-   - 安全保存令牌
+   - 创建并安全保存令牌
+     ![pat-create-2](images/pat-create-2.png)
+   
 
 3. 为此用户授予适当的权限（选择其中一种方式）：
    - **方案 A（推荐用于组织级使用）**：设置为 Azure DevOps **Project Collection Administrator** 或项目 **Project Administrator**
@@ -115,11 +118,13 @@ PR 中指定 Copilot 为 Reviewer → Service Hook → 触发 Pipeline →
 > 使用 Copilot 用户操作
 
 1. **导入此仓库到你的 Azure DevOps 中**
-   - 使用步骤1中创建的 Copilot 用户，在 Azure DevOps 中创建新仓库
-   - 导入仓库：
+   - 使用步骤1中创建的 Copilot 用户，在 Azure DevOps 中导入仓库
+   - 仓库地址：
      ```bash
      https://github.com/satomic/ado-copilot-coding-agent.git
      ```
+     ![import-repo-1](images/import-repo-1.png)
+     ![import-repo-2](images/import-repo-2.png)
 
 2. **配置 Pipeline 变量组**
    
@@ -130,36 +135,15 @@ PR 中指定 Copilot 为 Reviewer → Service Hook → 触发 Pipeline →
    | `ADO_PAT` | 个人访问令牌（来自步骤 1） | ✅ |
    | `GITHUB_TOKEN` | GitHub Copilot CLI 访问令牌，包含有效的 GitHub Copilot 订阅 | ✅ |
 
-   生成 `GITHUB_TOKEN`，这是一个启用了"Copilot Requests"权限的细粒度个人访问令牌：
+   ![ppl-vars](images/ppl-vars.png)
+
+
+   关于 `GITHUB_TOKEN`，这是一个启用了"Copilot Requests"权限的细粒度个人访问令牌：
    - 访问 https://github.com/settings/personal-access-tokens/new
    - 在"Permissions"下，点击"add permissions"，选择"Copilot Requests"
    - 生成你的令牌
+     ![copilot-pat](images/copilot-pat.png)
 
-   **关于 Copilot 用户名配置**：
-   - `COPILOT_AGENT_USERNAME`：Copilot 代理的用户名，用于识别 PR 评论中的提及（例如 `@copilot` 或 `@<copilot>`）
-   - `COPILOT_AGENT_USER_ID`：Copilot 用户的 Azure DevOps GUID（可选但推荐）
-   - 此配置确保：
-     1. **Work Item 分配**：当 Work Item 分配给 Copilot 用户时触发
-     2. **PR 评论处理**：只处理包含 `@copilot`、`@<copilot>` 或 `@<USER-ID>` 的评论
-     3. **避免自我响应**：自动过滤 Copilot 自己发布的评论，防止无限循环
-   
-   **获取 Copilot 用户 ID**：
-   
-   使用提供的辅助脚本自动获取（脚本会自动读取 `.env` 配置）：
-   ```bash
-   python scripts/get_copilot_user_id.py
-   ```
-   
-   脚本会输出类似内容：
-   ```
-   ✅ Copilot User Found!
-   User ID: e812a807-4726-692a-a191-8e643c43f075
-   
-   Add this to your .env file:
-   COPILOT_AGENT_USER_ID=e812a807-4726-692a-a191-8e643c43f075
-   ```
-   
-   详细说明请参考：[COPILOT_USER_ID_GUIDE.md](./COPILOT_USER_ID_GUIDE.md)
 
 3. **创建 Azure Pipeline**
    - 前往 **Pipelines** → **New Pipeline**
@@ -167,9 +151,21 @@ PR 中指定 Copilot 为 Reviewer → Service Hook → 触发 Pipeline →
    - 选择你的 Copilot 代码智能体仓库
    - 选择 **Existing Azure Pipelines YAML file**
    - 选择 `/azure-pipelines.yml`
-   - 保存 Pipeline，记下 **Pipeline Definition ID**, 可在 Pipeline URL 中找到
+   - 保存 Pipeline，记下 **Pipeline Definition ID**, 可在 Pipeline URL 中找到。以下图的位置为例，ID 为 `3`。
+   ![ppl-create](images/ppl-create.png)
+   ![ppl-def-id](images/ppl-def-id.png)
 
-4. **配置 Copilot CLI 访问**
+4. **创建 Agent Pool**
+   - 前往 **Project Settings** → **Agent Pools**
+   - 创建一个新 Agent Pool，命名为 `copilot-coding-agent-runner`
+     ![agent-pool-1](images/agent-pool-1.png)
+   - 添加一个新的自托管 Agent，按照提示下载并配置 Agent
+     ![agent-pool-2](images/agent-pool-2.png)
+   - 以Linux为例，注意，不可以用`root`账户，认证方式用`PAT`
+   - 确保 Agent 处于运行状态并连接成功
+   
+
+5. **配置 Copilot CLI 访问**
    
    我已经构建好 Docker 镜像 `satomic/copilot-cli:latest` 包含：
    - 已安装 GitHub Copilot CLI
@@ -187,10 +183,9 @@ PR 中指定 Copilot 为 Reviewer → Service Hook → 触发 Pipeline →
    ADO_PAT=你的个人访问令牌
    PIPELINE_DEFINITION_ID=你的 Pipeline Definition ID
    WEBHOOK_SECRET_TOKEN=
-   COPILOT_AGENT_USERNAME=copilot-agent
-   COPILOT_ASSIGNEE_PREFIX=copilot
+   COPILOT_AGENT_USERNAME=copilot
    COPILOT_AGENT_COMMIT_EMAIL=copilot@github.com
-   COPILOT_AGENT_USER_ID=  # 可选：Copilot 用户的 Azure DevOps GUID
+   COPILOT_AGENT_USER_ID=  # Copilot 用户的 Azure DevOps GUID
    LISTEN_HOST=0.0.0.0
    LISTEN_PORT=8080
    EOF
@@ -199,11 +194,38 @@ PR 中指定 Copilot 为 Reviewer → Service Hook → 触发 Pipeline →
    - `ADO_PROJECT`：目标项目名称
    - `ADO_PAT`：步骤 1 中生成的个人访问令牌
    - `PIPELINE_DEFINITION_ID`：步骤 2 中创建的 Pipeline 的 Definition ID
-   - `COPILOT_AGENT_USERNAME`：步骤 1 中创建的 Copilot 用户名
-   - `COPILOT_ASSIGNEE_PREFIX`：用于匹配 Work Item 分配人（System.AssignedTo newValue 必须以此为前缀）
-   - `COPILOT_AGENT_USER_ID`：（可选但推荐）Copilot 用户的 GUID，用于识别 `@<USER-ID>` 格式的提及
-     - 使用 `python scripts/get_copilot_user_id.py` 获取
+   - `COPILOT_AGENT_USERNAME`：步骤 1 中创建的 Copilot 用户名，用于匹配 Work Item 分配人（System.AssignedTo newValue 必须以此为前缀）
+   - `COPILOT_AGENT_USER_ID`：Copilot 用户的 GUID，用于识别 `@<USER-ID>` 格式的提及
+     - 使用 `python3 get_copilot_user_id.py` 获取
      - 详见 [COPILOT_USER_ID_GUIDE.md](./COPILOT_USER_ID_GUIDE.md)
+
+
+   **关于 Copilot 用户名配置**：
+   - `COPILOT_AGENT_USERNAME`：Copilot 代理的用户名，用于识别 PR 评论中的提及（例如 `@copilot` 或 `@<copilot>`）
+   - `COPILOT_AGENT_USER_ID`：Copilot 用户的 Azure DevOps GUID（可选但推荐）
+   - 此配置确保：
+     1. **Work Item 分配**：当 Work Item 分配给 Copilot 用户时触发
+     2. **PR 评论处理**：只处理包含 `@copilot`、`@<copilot>` 或 `@<USER-ID>` 的评论
+     3. **避免自我响应**：自动过滤 Copilot 自己发布的评论，防止无限循环
+   
+   **获取 Copilot 用户 ID**：
+   
+   使用提供的辅助脚本自动获取（脚本会自动读取 `.env` 配置）：
+   ```bash
+   python3 get_copilot_user_id.py
+   ```
+   
+   脚本会输出类似内容：
+   ```
+   ✅ Copilot User Found!
+   User ID: e812a807-4726-692a-a191-8e643c43f075
+   
+   Add this to your .env file:
+   COPILOT_AGENT_USER_ID=e812a807-4726-692a-a191-8e643c43f075
+   ```
+   
+   详细说明请参考：[COPILOT_USER_ID_GUIDE.md](./COPILOT_USER_ID_GUIDE.md)
+
 
 2. **使用 Docker 运行**
    ```bash
@@ -265,10 +287,11 @@ PR 中指定 Copilot 为 Reviewer → Service Hook → 触发 Pipeline →
    - 将其分配给 Copilot 用户
    - 观察 Copilot 代码智能体仓库中的 Azure Pipeline 触发
    - 验证 PR 创建和代码实现
+     ![workitem-assign](images/workitem-assign.png)
 
 2. **测试 PR Comment**
    - 在应用仓库中创建测试 PR
-   - 评论：`@copilot-agent add a hello world function`
+   - 评论：`@copilot add a hello world function`
    - 验证 pipeline 执行和代码变更
 
 3. **测试 PR Code Review**

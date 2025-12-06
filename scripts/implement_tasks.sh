@@ -43,8 +43,17 @@ if not repo:
     sys.exit(1)
 
 parsed = urlparse(repo)
+
+# Remove existing username from netloc if present
+# Azure DevOps API may return URLs like: https://username@dev.azure.com/...
+# We need to strip this before adding PAT authentication
+netloc = parsed.netloc
+if '@' in netloc:
+    # Split by @ and take the part after @ (the actual hostname)
+    netloc = netloc.split('@', 1)[1]
+
 # Azure DevOps uses PAT as password with empty username or any username
-netloc = f"pat:{quote(token, safe='')}@{parsed.netloc}"
+netloc = f"pat:{quote(token, safe='')}@{netloc}"
 authed = urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
 print(authed)
 PY

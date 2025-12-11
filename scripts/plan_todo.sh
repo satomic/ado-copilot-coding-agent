@@ -51,19 +51,53 @@ Example JSON structure to write to plan.json:
   \"todo_markdown\": \"- [ ] Create auth module\\n- [ ] Add unit tests\\n- [ ] Update documentation\"
 }
 
-Write the JSON file now. Do not output anything else."
+Please write the plan.json file with the structured plan. You can briefly acknowledge the task, then create the file."
 
 echo "[INFO] Invoking Copilot to generate plan.json (timeout: 3600s)..."
-if timeout 3600 copilot -p "$PLAN_PROMPT" --allow-all-tools > copilot_output.log 2>&1; then
-  echo "[INFO] Copilot execution completed"
-else
-  EXIT_CODE=$?
-  if [ $EXIT_CODE -eq 124 ]; then
-    echo "[ERROR] Copilot timed out after 3600 seconds" >&2
-  else
-    echo "[ERROR] Copilot failed with exit code ${EXIT_CODE}" >&2
+
+# Retry logic for Copilot API failures
+MAX_RETRIES=3
+RETRY_COUNT=0
+COPILOT_SUCCESS=false
+
+while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
+  if [ $RETRY_COUNT -gt 0 ]; then
+    WAIT_TIME=$((RETRY_COUNT * 10))
+    echo "[INFO] Retry attempt $((RETRY_COUNT + 1))/$MAX_RETRIES after ${WAIT_TIME}s..." >&2
+    sleep $WAIT_TIME
   fi
-  cat copilot_output.log >&2
+
+  if timeout 3600 copilot -p "$PLAN_PROMPT" --allow-all-tools > copilot_output.log 2>&1; then
+    echo "[INFO] Copilot execution completed"
+    COPILOT_SUCCESS=true
+    break
+  else
+    EXIT_CODE=$?
+    RETRY_COUNT=$((RETRY_COUNT + 1))
+
+    if [ $EXIT_CODE -eq 124 ]; then
+      echo "[ERROR] Copilot timed out after 3600 seconds" >&2
+      cat copilot_output.log >&2
+      exit 1
+    fi
+
+    # Check if it's a recoverable error
+    if grep -qi "missing finish_reason\|rate limit\|timeout\|connection" copilot_output.log; then
+      echo "[WARN] Copilot encountered recoverable error (exit code ${EXIT_CODE})" >&2
+      if [ $RETRY_COUNT -lt $MAX_RETRIES ]; then
+        continue
+      fi
+    fi
+
+    # Non-recoverable error or max retries reached
+    echo "[ERROR] Copilot failed with exit code ${EXIT_CODE}" >&2
+    cat copilot_output.log >&2
+    exit 1
+  fi
+done
+
+if [ "$COPILOT_SUCCESS" = false ]; then
+  echo "[ERROR] Copilot failed after ${MAX_RETRIES} attempts" >&2
   exit 1
 fi
 

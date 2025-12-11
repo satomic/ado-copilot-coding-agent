@@ -164,7 +164,106 @@ PR 中指定 Copilot 为 Reviewer → Service Hook → 触发 Pipeline →
    - 添加一个新的自托管 Agent，按照提示下载并配置 Agent
      ![agent-pool-2](/images/agent-pool-2.png)
    - 以Linux为例，注意，不可以用`root`账户，认证方式用`PAT`
-   - 确保 Agent 处于运行状态并连接成功
+   - 确保 Agent 处于运行状态并连接成功，完整日志参考：
+     ```
+      azureuser@codingagent:~/myagent$ ./config.sh
+
+      ___                      ______ _            _ _
+      / _ \                     | ___ (_)          | (_)
+      / /_\ \_____   _ _ __ ___  | |_/ /_ _ __   ___| |_ _ __   ___  ___
+      |  _  |_  / | | | '__/ _ \ |  __/| | '_ \ / _ \ | | '_ \ / _ \/ __|
+      | | | |/ /| |_| | | |  __/ | |   | | |_) |  __/ | | | | |  __/\__ \
+      \_| |_/___|\__,_|_|  \___| \_|   |_| .__/ \___|_|_|_| |_|\___||___/
+                                       | |
+            agent v4.254.0             |_|          (commit c5c9b6f)
+
+
+      >> End User License Agreements:
+
+      Building sources from a TFVC repository requires accepting the Team Explorer Everywhere End User License Agreement. This step is not required for building sources from Git repositories.
+
+      A copy of the Team Explorer Everywhere license agreement can be found at:
+      /home/azureuser/myagent/license.html
+
+      Enter (Y/N) Accept the Team Explorer Everywhere license agreement now? (press enter for N) > Y
+
+      >> Connect:
+
+      Enter server URL > https://ado.softrin.com/DefaultCollection
+      Enter authentication type (press enter for PAT) > PAT
+      Enter personal access token > ****************************************************
+      Connecting to server ...
+
+      >> Register Agent:
+
+      Enter agent pool (press enter for default) > copilot-coding-agent-runner
+      Enter agent name (press enter for codingagent) > coding-agent
+      Scanning for tool capabilities.
+      Connecting to the server.
+      Successfully added the agent
+      Testing agent connection.
+      Enter work folder (press enter for _work) >
+      2025-12-08 06:27:09Z: Settings Saved.
+     ```
+   - 安装服务
+     ```bash
+     sudo ./svc.sh install
+     sudo ./svc.sh start
+     sudo ./svc.sh status
+     ```
+     日志
+      ```
+      azureuser@codingagent:~/myagent$ sudo ./svc.sh install
+      Input 'vsts.agent.ado.copilot-coding-agent-runner.coding-agent.service' is not an absolute file system path, escaping is likely not going to be reversible.
+      Creating launch agent in /etc/systemd/system/vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service
+      Run as user: azureuser
+      Run as uid: 1000
+      gid: 1000
+      Created symlink /etc/systemd/system/multi-user.target.wants/vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service → /etc/systemd/system/vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service.
+      azureuser@codingagent:~/myagent$ sudo ./svc.sh start
+      Input 'vsts.agent.ado.copilot-coding-agent-runner.coding-agent.service' is not an absolute file system path, escaping is likely not going to be reversible.
+
+      /etc/systemd/system/vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service
+      ● vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service - Azure Pipelines Agent (ado.copilot-coding-agent-runner.coding-agent)
+         Loaded: loaded (/etc/systemd/system/vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service; enabled; preset: enabled)
+         Active: active (running) since Mon 2025-12-08 06:29:43 UTC; 16ms ago
+         Main PID: 94521 (runsvc.sh)
+            Tasks: 2 (limit: 38433)
+         Memory: 644.0K (peak: 904.0K)
+            CPU: 7ms
+         CGroup: /system.slice/vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service
+                  ├─94521 /bin/bash /home/azureuser/myagent/runsvc.sh
+                  └─94530 ./externals/node20_1/bin/node --version
+
+      Dec 08 06:29:43 codingagent systemd[1]: Started vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service - Azure Pipelines Agent (ado.cop…oding-agent).
+      Dec 08 06:29:43 codingagent runsvc.sh[94521]: .path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
+      Hint: Some lines were ellipsized, use -l to show in full.
+      azureuser@codingagent:~/myagent$ sudo ./svc.sh status
+      Input 'vsts.agent.ado.copilot-coding-agent-runner.coding-agent.service' is not an absolute file system path, escaping is likely not going to be reversible.
+
+      /etc/systemd/system/vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service
+      ● vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service - Azure Pipelines Agent (ado.copilot-coding-agent-runner.coding-agent)
+         Loaded: loaded (/etc/systemd/system/vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service; enabled; preset: enabled)
+         Active: active (running) since Mon 2025-12-08 06:29:43 UTC; 4s ago
+         Main PID: 94521 (runsvc.sh)
+            Tasks: 23 (limit: 38433)
+         Memory: 50.7M (peak: 50.8M)
+            CPU: 2.943s
+         CGroup: /system.slice/vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service
+                  ├─94521 /bin/bash /home/azureuser/myagent/runsvc.sh
+                  ├─94532 ./externals/node20_1/bin/node ./bin/AgentService.js
+                  └─94540 /home/azureuser/myagent/bin/Agent.Listener run --startuptype service
+
+      Dec 08 06:29:43 codingagent systemd[1]: Started vsts.agent.ado.copilot\x2dcoding\x2dagent\x2drunner.coding\x2dagent.service - Azure Pipelines Agent (ado.cop…oding-agent).
+      Dec 08 06:29:43 codingagent runsvc.sh[94521]: .path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
+      Dec 08 06:29:43 codingagent runsvc.sh[94530]: v20.18.2
+      Dec 08 06:29:43 codingagent runsvc.sh[94532]: Starting Agent listener with startup type: service
+      Dec 08 06:29:43 codingagent runsvc.sh[94532]: Started listener process
+      Dec 08 06:29:43 codingagent runsvc.sh[94532]: Started running service
+      Dec 08 06:29:46 codingagent runsvc.sh[94532]: Scanning for tool capabilities.
+      Dec 08 06:29:46 codingagent runsvc.sh[94532]: Connecting to the server.
+      Hint: Some lines were ellipsized, use -l to show in full.
+      ```
    
 
 5. **配置 Copilot CLI 访问**
